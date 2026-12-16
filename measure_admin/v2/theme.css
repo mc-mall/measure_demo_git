@@ -717,3 +717,189 @@ dialog.v2 .error {
 .v2 .tools strong {
   white-space: nowrap;
 }
+
+/* The original catalog editor is shared with the tailor's dynamic form. */
+.catalog-dialog.product-editor {
+  width: min(1216px, 95vw);
+  max-height: 92dvh;
+  padding: 0 24px;
+  border-radius: 18px;
+  font-size: 14px;
+  color: var(--foreground);
+  --muted: var(--subtle);
+  --blue-dark: var(--accent);
+}
+.product-editor .dialog-head,
+.product-editor .catalog-footer {
+  position: sticky;
+  z-index: 2;
+  padding: 18px 0;
+  background: var(--surface);
+}
+.product-editor .dialog-head {
+  top: 0;
+  border-bottom: 1px solid var(--separator);
+}
+.product-editor .dialog-head h3 {
+  font-size: 20px;
+}
+.product-editor .catalog-footer {
+  bottom: 0;
+}
+.product-editor .catalog-footer button {
+  background: var(--accent);
+  box-shadow: none;
+}
+.product-editor .product-basics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.product-editor .product-basics > label:nth-child(-n + 2) {
+  grid-column: span 2;
+}
+.product-editor .product-gender {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.product-gender legend {
+  margin-bottom: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.product-gender label {
+  display: inline-flex;
+  cursor: pointer;
+  position: relative;
+}
+.product-gender input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+}
+.product-gender span {
+  display: block;
+  border: 1px solid var(--border);
+  padding: 9px 22px;
+  border-radius: 10px 0 0 10px;
+}
+.product-gender label:last-child span {
+  border-radius: 0 10px 10px 0;
+}
+.product-gender input:checked + span {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+.product-gender input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.product-editor label {
+  font-size: 13px;
+  font-weight: 550;
+  min-width: 0;
+}
+.product-editor :is(input, select, textarea, button) {
+  font-size: 14px;
+  border-radius: 10px;
+  min-width: 0;
+}
+.product-editor input[readonly] {
+  background: var(--surface-secondary);
+  color: var(--subtle);
+}
+.product-editor button {
+  font-weight: 600;
+}
+.product-editor .catalog-section:first-of-type {
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #f8f9fc;
+}
+.product-editor .catalog-product-patterns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 8px;
+}
+.product-editor .catalog-product-patterns label {
+  margin: 0;
+  background: var(--surface);
+  padding: 10px;
+  max-width: none;
+}
+.product-editor .catalog-product-patterns label:has(:checked) {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: #a5aff6;
+}
+.product-editor input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.product-editor .catalog-section .catalog-toolbar:last-child {
+  margin-bottom: 0;
+}
+.product-editor .catalog-field {
+  padding: 16px;
+  border-radius: 14px;
+  border-color: var(--border);
+  background: #f8f9fc;
+}
+.product-editor .catalog-defaults {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.product-editor .catalog-defaults-grid {
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+}
+.product-editor .catalog-text-defaults {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+.product-editor .catalog-defaults-grid label {
+  border-radius: 10px;
+  padding: 7px;
+  background: white;
+  border: 1px solid var(--border);
+}
+.product-editor .catalog-defaults-grid input {
+  padding: 6px;
+}
+.product-editor :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.product-editor .catalog-error {
+  position: sticky;
+  bottom: 76px;
+  z-index: 1;
+}
+.product-editor :is(input, select, textarea) {
+  scroll-margin-block: 124px;
+}
+@media (max-width: 800px) {
+  .catalog-dialog.product-editor {
+    padding-inline: 14px;
+  }
+  .product-editor .product-basics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .product-editor .dialog-head p {
+    display: none;
+  }
+  .product-editor .catalog-footer button {
+    white-space: nowrap;
+  }
+}
+
+.measure-rows .warn {
+  color: var(--danger);
+}
+.measure-rows td .flex {
+  max-width: 250px;
+  flex-wrap: wrap;
+}

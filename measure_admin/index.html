@@ -38,7 +38,7 @@
         <nav class="nav">
           <span class="nav-section" data-owner-only>訂單與商品</span>
           <button type="button" data-view="center" data-owner-only>訂單管理</button>
-          <button type="button" data-view="goods" data-owner-only>商品檔案</button>
+          <button type="button" data-view="goods" data-owner-only>產品配置</button>
           <button type="button" data-view="patterns" data-owner-only>服裝版型</button>
           <span class="nav-section" data-owner-only>客戶與員工</span>
           <button type="button" data-view="companies" data-owner-only>企業客戶</button>
@@ -47,7 +47,6 @@
           <button class="is-active" type="button" data-view="dashboard" data-permission="dashboard_view">總覽</button>
           <button type="button" data-view="orders" data-permission="order_view">舊版訂單列表</button>
           <button type="button" data-view="after-sales" data-permission="after_sales">售後管理</button>
-          <button type="button" data-view="products" data-owner-only>舊版產品配置</button>
           <button type="button" data-view="appointments" data-permission="appointment_view">預約管理</button>
           <button type="button" data-view="employees" data-permission="employee_view">顧客列表</button>
           <button type="button" data-view="records-male" data-permission="record_view_male">量體記錄</button>
@@ -78,10 +77,6 @@
         <section class="view" id="view-patterns">
           <div class="panel list-toolbar"><div><h3>衣服版型管理</h3><p>按服裝維護版型及標準尺碼，再用於初始化產品字段。</p></div><button type="button" data-catalog="new-pattern">創建服裝版型</button></div>
           <div class="panel table-wrap"><table id="pattern-table"></table></div>
-        </section>
-        <section class="view" id="view-products">
-          <div class="panel list-toolbar"><div><h3>產品配置</h3><p>選擇服裝與版型，初始化量體字段後可獨立調整。</p></div><button type="button" data-catalog="new-product">創建產品</button></div>
-          <div class="panel table-wrap"><table id="product-table"></table></div>
         </section>
         <section class="view is-active" id="view-dashboard">
           <div class="metric-grid">
@@ -583,11 +578,11 @@
         <div class="dialog-actions"><button type="submit">確認下單到工廠</button></div>
       </form>
     </dialog>
-    <dialog id="catalog-dialog" class="catalog-dialog"></dialog>
+    <dialog id="catalog-dialog" aria-labelledby="catalog-title" class="catalog-dialog"></dialog>
     <script src="../shared/workflow.js?v=20261031-qc-flow"></script>
     <script src="./app.js?v=20261216-v2"></script>
     <script src="./status-import.js?v=20261008-status-import"></script>
-    <script src="./catalog.js?v=20260919-field-warning"></script>
+    <script src="./catalog.js?v=20261216-config"></script>
     <script src="./v2/vendor/qrcode.js"></script>
     <script src="./v2/model.js"></script>
     <script src="./v2/admin.js"></script>

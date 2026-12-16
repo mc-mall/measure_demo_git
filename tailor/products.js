@@ -10,9 +10,10 @@ window.TailorProducts = (() => {
     if (draft) {
       ({products, entries, active, enabled, expandedField} = draft);
     } else {
-      const configured = shouldUseServerApi() ? [] : loadAdminStore()?.products || [];
+      const configured = shouldUseServerApi() ? [] : (loadAdminStore()?.products || []).filter(p=>p.active!==false && (p.fields.length || p.patterns.length));
       enabled = configured.length > 0 && Boolean(state.employee);
-      products = copy(configured.filter(p=>p.gender === state.employee?.gender));
+      // SKU metadata is not part of the measurement schema archived for each employee.
+      products = copy(configured.filter(p=>p.gender === state.employee?.gender).map(({skus, ...schema})=>schema));
       entries = {}; active = 0; expandedField = '';
       for (const p of products) entries[p.id] = {patternId:'', fields:{}};
     }
@@ -50,7 +51,7 @@ window.TailorProducts = (() => {
     const baseline = f.defaults[entry.patternId] ?? '';
     if (f.type !== 'number') return {mode:'value',baseline,value:value.value ?? baseline};
     const mode = value.mode || (baseline === '' ? 'body' : 'adjustment');
-    const adjustment = value.adjustment ?? '', body = value.body ?? '';
+    const adjustment = value.adjustment ?? '', body = value.body ?? f.body ?? '';
     const calculated = baseline !== '' && Number.isFinite(Number(baseline)) && Number.isFinite(Number(adjustment)) ? String(Math.round((Number(baseline)+Number(adjustment))*1e6)/1e6) : '';
     return {mode,baseline,adjustment,body,value:mode==='body'?body:calculated};
   }

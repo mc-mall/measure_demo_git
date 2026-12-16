@@ -3,7 +3,7 @@
   const dialog = document.getElementById('catalog-dialog');
   const esc = escapeHtml;
   const copy = value => JSON.parse(JSON.stringify(value));
-  let draft, kind;
+  let draft, kind, editing, originalSource;
   const isChoice = f => ['select','multiselect'].includes(f.type);
   const choiceOptions = f => String(f.options || '').split(/[,，、\n]/).map(v=>v.trim()).filter(Boolean);
   const field = (name = '') => ({ id: uid('F'), name, type: 'number', sort: 1, required: false, warningEnabled: false, body: '', min: '', max: '', hint: '', options: '', defaults: {} });
@@ -14,27 +14,67 @@
   function renderLists() {
     const s = data();
     document.getElementById('pattern-table').innerHTML = `<thead><tr><th>服裝名稱</th><th>版型</th><th>尺碼字段</th><th>關聯產品</th><th>操作</th></tr></thead><tbody>${s.garmentTemplates.map(g => `<tr><td>${esc(g.name)}</td><td>${esc(g.patterns.map(p => p.name).join('、'))}</td><td>${g.fields.length} 項</td><td>${s.products.filter(p => p.garmentId === g.id).length}</td><td>${action('edit-pattern','編輯',`data-id="${g.id}" class="secondary"`)} ${action('delete-pattern','刪除',`data-id="${g.id}" class="danger"`)}</td></tr>`).join('') || '<tr><td colspan="5">尚未建立服裝版型。創建服裝後可手動錄入或導入尺碼表。</td></tr>'}</tbody>`;
-    document.getElementById('product-table').innerHTML = `<thead><tr><th>產品名稱</th><th>歸屬性別</th><th>服裝</th><th>已選版型</th><th>字段</th><th>操作</th></tr></thead><tbody>${s.products.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.gender)}</td><td>${esc(p.garmentName || '自主配置')}</td><td>${esc(p.patterns.map(v => v.name).join('、') || '不使用版型')}</td><td>${p.fields.length} 項</td><td>${action('edit-product','編輯',`data-id="${p.id}" class="secondary"`)} ${action('delete-product','刪除',`data-id="${p.id}" class="danger"`)}</td></tr>`).join('') || '<tr><td colspan="6">尚未配置產品。可直接添加字段，或選擇服裝版型初始化。</td></tr>'}</tbody>`;
   }
-  function open(type, id) {
+  // Offer a local demonstration without adding records to an existing template library.
+  const example=(()=>{
+    const patterns = Array.from({length:15},(_,i)=>({id:'sample-shirt-'+i,name:i===14?'不適用':String(37+i)}));
+    const fields = [['領圍',37,1],['胸圍',94,2],['袖長',58,0.5]].map(([name,base,step],i)=>({
+      ...field(name),id:'sample-field-'+i,sort:i+1,
+      defaults:Object.fromEntries(patterns.map((p,j)=>[p.id,j===14?'0':String(base+j*step)]))
+    }));
+    return {id:'sample-shirt',name:'襯衫 · 版型示例',patterns,fields};
+  })();
+  function sources(){
+    const list=[...data().garmentTemplates,example];
+    if(originalSource&&!list.some(g=>g.id===originalSource.id))list.push(originalSource);
+    return list;
+  }
+  function open(type, id, initial) {
     kind = type;
     const items = data()[type === 'pattern' ? 'garmentTemplates' : 'products'];
-    draft = id ? copy(items.find(v => v.id === id)) : { id: uid(type === 'pattern' ? 'GT' : 'P'), name: '', gender: '男', garmentId: '', garmentName: '', patterns: [], fields: [] };
-    renderEditor(); dialog.showModal();
+    editing=Boolean(id || initial);
+    draft = initial ? copy(initial) : id ? copy(items.find(v => v.id === id)) : { id: uid(type === 'pattern' ? 'GT' : 'P'), name: '', gender: '男', garmentId: '', garmentName: '', patterns: [], fields: [] };
+    originalSource=null;
+    if(type==='product'){
+      draft.use ||= '企業制服';
+      draft.mode ||= '定製';
+      draft.category ||= '';
+      draft.fields.forEach((f,i)=>{draft.fields[i]={...field(),...f}});
+      if(draft.garmentId&&!sources().some(g=>g.id===draft.garmentId)){
+        originalSource={id:draft.garmentId,name:(draft.garmentName||draft.name)+' · 已存版型',patterns:copy(draft.patterns),
+          fields:copy(draft.fields).filter(f=>f.sourceFieldId).map(f=>({...f,id:f.sourceFieldId}))};
+      }
+    }
+    dialog.classList.toggle('product-editor', type==='product');
+    renderEditor(); dialog.showModal();dialog.scrollTop=0;
+  }
+  window.ProductCatalog={
+    edit(initial){ if(isOwner())open('product',null,initial); }
+  };
+  function basics(){
+    const select=(key,values)=>`<select data-key="${key}">${values.map(v=>`<option ${draft[key]===v?'selected':''}>${v}</option>`).join('')}</select>`;
+    return `<div class="product-basics">
+      ${label('產品名稱 *',input('name',draft.name,'text','required maxlength="128" placeholder="例如：長袖襯衫"'))}
+      ${label('產品 ID',`<input value="${esc(draft.id)}" readonly>`)}
+      <fieldset class="product-gender"><legend>歸屬性別 *</legend>${['男','女'].map(v=>`<label><input type="radio" data-key="gender" name="gender" required value="${v}" ${draft.gender===v?'checked':''}><span>${v}士</span></label>`).join('')}</fieldset>
+      ${label('處理方式', select('mode',['定製','標準尺碼','直接配發','淨體']))}
+      ${label('產品用途',select('use',['企業制服','校服']))}
+      ${label('分類',input('category',draft.category,'text','placeholder="選填"'))}
+    </div>`;
   }
   function error(message) { const el = dialog.querySelector('.catalog-error'); el.textContent = message; el.hidden = false; el.scrollIntoView({ block: 'nearest' }); }
   function renderEditor() {
     const scrollTop = dialog.scrollTop;
     const product = kind === 'product';
-    const source = data().garmentTemplates.find(g => g.id === draft.garmentId);
+    const source = sources().find(g => g.id === draft.garmentId);
     // Retain a product's snapshot even if its source template is subsequently edited.
     const available = [...(source?.patterns || []), ...draft.patterns.filter(p => !source?.patterns.some(v => v.id === p.id))];
     dialog.innerHTML = `<form id="catalog-form">
-      <div class="dialog-head"><div><h3>${product ? '產品配置' : '服裝版型'}</h3><p>${product ? '直接配置量體字段；如有預設尺碼，可選服裝與版型初始化。' : '同一服裝下，每個版型一列、每個尺碼字段一行。'}</p></div>${action('cancel','取消','class="secondary"')}</div>
-      <div class="dialog-form-grid">${label(product ? '產品名稱 *' : '服裝名稱 *',input('name',draft.name,'text','required maxlength="128"'))}${product ? label('歸屬性別 *',`<select data-key="gender"><option ${draft.gender === '男' ? 'selected' : ''}>男</option><option ${draft.gender === '女' ? 'selected' : ''}>女</option></select>`) : ''}</div>
-      ${product ? `<section class="catalog-section">${label('服裝版型來源（選填）',`<select id="catalog-garment"><option value="">不綁定服裝版型，自主配置字段</option>${data().garmentTemplates.map(g => `<option value="${g.id}" ${g.id === draft.garmentId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`)}${draft.garmentId ? `<div class="catalog-selection-head"><strong>適用版型（選填） <span class="catalog-count">已選 ${draft.patterns.length} / ${available.length}</span></strong><div>${action('select-all-patterns','全選','class="ghost"')} ${action('clear-patterns','清空','class="ghost"')}</div></div><div class="catalog-patterns catalog-product-patterns">${available.map(p => `<label><input type="checkbox" data-pattern="${p.id}" ${draft.patterns.some(v => v.id === p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') || '<span class="catalog-muted">請先在衣服版型管理建立服裝及版型。</span>'}</div><div class="catalog-toolbar">${action('initialize','初始化產品字段',`class="secondary" ${draft.patterns.length ? '' : 'disabled'}`)}<span class="catalog-muted">複製版型尺碼、淨體默認值、範圍及備註；後續修改獨立保存。</span></div>` : '<p class="catalog-muted">無預設尺碼的產品可直接添加字段。例如：毛衣 → 尺碼 → 單選 S、M、L。</p>'}</section>` : `<section class="catalog-section"><div class="catalog-toolbar">${action('add-pattern','＋ 添加版型','class="secondary"')}${action('template','下載導入模板（CSV）','class="secondary"')}<label class="catalog-file">導入 Excel / CSV<input id="catalog-file" type="file" accept=".xlsx,.csv,.tsv,.txt"></label></div><p class="catalog-muted">第一行為服裝名稱；第二行為「字段、各版型名稱、淨體、最小值、最大值、備註」。讀取第一張工作表，導入後可核對修改再保存。空白表示未設定，0 為有效數值。</p><div class="catalog-patterns">${draft.patterns.map(p => `<div class="catalog-pattern-chip">${input('pattern-name',p.name,'text',`data-pattern-id="${p.id}" required placeholder="例如 46A" aria-label="版型名稱" maxlength="64"`)}${action('remove-pattern','移除',`data-id="${p.id}" class="ghost"`)}</div>`).join('')}</div></section>`}
-      <section class="catalog-section"><div class="catalog-toolbar"><h3>${product ? '量體字段' : '版型尺碼數據'}</h3>${action('add-field','＋ 添加字段','class="secondary"')}</div>${product ? renderProductFields() : renderMatrix()}</section>
-      <p class="catalog-error" role="alert" hidden></p><div class="dialog-actions catalog-footer"><span class="catalog-muted">資料保存在當前瀏覽器</span><button type="submit">保存${product ? '產品' : '版型'}</button></div>
+      <div class="dialog-head"><div><h3 id="catalog-title">${product ? (editing?'編輯產品':'創建產品') : '服裝版型'}</h3><p>${product ? '選擇歸屬性別及適用版型，初始化後可補充師傅量身時使用的字段。' : '同一服裝下，每個版型一列、每個尺碼字段一行。'}</p></div>${action('cancel','取消','class="secondary"')}</div>
+      ${product ? basics() : label('服裝名稱 *',input('name',draft.name,'text','required maxlength="128"'))}
+      ${product ? `<section class="catalog-section">${label('服裝來源與版型（選填）',`<select id="catalog-garment"><option value="">不綁定服裝版型，自主配置字段</option>${sources().map(g => `<option value="${g.id}" ${g.id === draft.garmentId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`)}${draft.garmentId ? `<div class="catalog-selection-head"><strong>適用版型（選填） <span class="catalog-count">已選 ${draft.patterns.length} / ${available.length}</span></strong><div>${action('select-all-patterns','全選','class="ghost"')} ${action('clear-patterns','清空','class="ghost"')}</div></div><div class="catalog-patterns catalog-product-patterns">${available.map(p => `<label><input type="checkbox" data-pattern="${p.id}" ${draft.patterns.some(v => v.id === p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') || '<span class="catalog-muted">請先在衣服版型管理建立服裝及版型。</span>'}</div><div class="catalog-toolbar">${action('initialize','初始化產品字段',`class="secondary" ${draft.patterns.length ? '' : 'disabled'}`)}<span class="catalog-muted">複製版型尺碼、淨體默認值、範圍及備註；後續修改獨立保存。</span></div>` : '<p class="catalog-muted">可直接添加字段，例如毛衣的尺碼單選 S、M、L。</p>'}</section>` : `<section class="catalog-section"><div class="catalog-toolbar">${action('add-pattern','＋ 添加版型','class="secondary"')}${action('template','下載導入模板（CSV）','class="secondary"')}<label class="catalog-file">導入 Excel / CSV<input id="catalog-file" type="file" accept=".xlsx,.csv,.tsv,.txt"></label></div><p class="catalog-muted">第一行為服裝名稱；第二行為「字段、各版型名稱、淨體、最小值、最大值、備註」。讀取第一張工作表，導入後可核對修改再保存。空白表示未設定，0 為有效數值。</p><div class="catalog-patterns">${draft.patterns.map(p => `<div class="catalog-pattern-chip">${input('pattern-name',p.name,'text',`data-pattern-id="${p.id}" required placeholder="例如 46A" aria-label="版型名稱" maxlength="64"`)}${action('remove-pattern','移除',`data-id="${p.id}" class="ghost"`)}</div>`).join('')}</div></section>`}
+      <section class="catalog-section"><div class="catalog-toolbar"><h3>${product ? '量體字段' : '版型尺碼數據'}</h3>${product ? '<span class="catalog-muted">支援文本、數字、單選和多選。排序值越小越靠前，可留空。</span>' : ''}${action('add-field','＋ 添加字段','class="secondary"')}</div>${product ? renderProductFields() : renderMatrix()}</section>
+      <p class="catalog-error" role="alert" hidden></p><div class="dialog-actions catalog-footer"><span class="catalog-muted">${product?'保存後供同一瀏覽器的師傅端新建量身記錄使用。':'資料保存在當前瀏覽器'}</span><button type="submit">${product ? '完成配置' : '保存版型'}</button></div>
     </form>`;
     dialog.scrollTop = scrollTop;
   }
@@ -47,7 +87,7 @@
       ${f.type === 'number' ? label('最小值',input('min',f.min,'number')) + label('最大值',input('max',f.max,'number')) + label('淨體默認值',input('body',f.body,'number')) : ''}
       ${label('填寫提示 / 備註',input('hint',f.hint,'text','placeholder="例如：單位 cm、量法說明"'),'catalog-field-hint')}
       ${action('remove-field','刪除',`data-id="${f.id}" class="danger catalog-field-delete" aria-label="刪除${esc(f.name || '字段')}"`)}</div>
-      <p class="catalog-warning-preview" ${f.warningEnabled ? '' : 'hidden'}>师傅操作此字段时提示：注意放量，及时调整尺码版给客人重试</p>
+      <p class="catalog-warning-preview" ${f.warningEnabled ? '' : 'hidden'}>師傅操作此字段時提示：注意放量，及时调整尺码版给客人重试</p>
       ${isChoice(f) ? renderChoiceEditor(f) : !draft.patterns.length ? '<p class="catalog-muted">未使用版型；師傅可直接錄入此字段。</p>' : `<div class="catalog-defaults"><div class="catalog-defaults-heading"><strong>版型默認值</strong><span class="catalog-muted">${draft.patterns.length} 個版型 · 空白為未設定</span></div><div class="catalog-defaults-grid ${f.type === 'number' ? '' : 'catalog-text-defaults'}">${draft.patterns.map(p => label(p.name,input('default',f.defaults[p.id] ?? '',f.type === 'number' ? 'number' : 'text',`data-pattern-id="${p.id}" aria-label="${esc(f.name)} · ${esc(p.name)} 默認值"`))).join('') || '<span class="catalog-muted">尚未選擇版型</span>'}</div></div>`}</article>`).join('') || '<p class="catalog-muted">勾選版型並點擊「初始化產品字段」，或手動添加字段。</p>';
   }
   function choicePreview(f) {
@@ -63,7 +103,8 @@
     if (product && value.patterns.length && !value.garmentId) throw new Error('使用版型時請選擇服裝來源。');
     const unique = (items, title) => { const names = items.map(v => v.name.trim()); if (names.some(n => !n) || new Set(names).size !== names.length) throw new Error(`${title}不能為空或重複。`); };
     unique(value.patterns, '版型名稱'); unique(value.fields, '字段名稱');
-    if (!value.fields.length) throw new Error('請至少添加一個字段。');
+    if (product && !['男','女'].includes(value.gender)) throw Error('請選擇歸屬性別。');
+    if (!product && !value.fields.length) throw new Error('請至少添加一個字段。');
     value.fields.forEach(f => {
       if (f.type === 'number') {
         const vals = [f.min, f.max, f.body, ...value.patterns.map(p => f.defaults[p.id] ?? '')];
@@ -97,7 +138,12 @@
   dialog.addEventListener('input', e => {
     const el = e.target, key = el.dataset.key;
     if (!key) return;
-    if (key === 'pattern-name') { draft.patterns.find(p=>p.id===el.dataset.patternId).name = el.value; return; }
+    if (key === 'pattern-name') {
+      const index=draft.patterns.findIndex(p=>p.id===el.dataset.patternId);
+      draft.patterns[index].name=el.value;
+      dialog.querySelectorAll('.catalog-matrix th')[index+1].textContent=el.value+' 默認值';
+      return;
+    }
     const f = draft.fields.find(v=>v.id===el.closest('[data-field]')?.dataset.field);
     if (key === 'default') f.defaults[el.dataset.patternId] = el.value;
     else (f || draft)[key] = el.type === 'checkbox' ? el.checked : el.value;
@@ -106,16 +152,20 @@
   });
   dialog.addEventListener('change', async e => {
     const el = e.target;
-    if (['type', 'pattern-name'].includes(el.dataset.key)) renderEditor();
+    if(el.dataset.key==='type'){
+      const f=draft.fields.find(v=>v.id===el.closest('[data-field]').dataset.field);
+      f.type=el.value;
+      renderEditor();dialog.querySelector(`[data-field="${f.id}"] [data-key=type]`)?.focus({preventScroll:true});
+    }
     if (el.id === 'catalog-garment') {
       if (draft.patterns.length && !confirm('切換服裝將清空版型選擇及版型默認值，保留已有字段和通用選項。是否繼續？')) { el.value=draft.garmentId; return; }
-      const g=data().garmentTemplates.find(v=>v.id===el.value); draft.garmentId=g?.id||''; draft.garmentName=g?.name||''; draft.patterns=[]; draft.fields.forEach(f=>{ f.defaults={}; delete f.sourceFieldId; }); renderEditor();
+      const g=sources().find(v=>v.id===el.value); draft.garmentId=g?.id||''; draft.garmentName=g?.name||''; draft.patterns=[]; draft.fields.forEach(f=>{ f.defaults={}; }); renderEditor();
     }
     if (el.dataset.pattern) {
       const id=el.dataset.pattern;
-      if (el.checked) { const p=data().garmentTemplates.find(g=>g.id===draft.garmentId)?.patterns.find(p=>p.id===id); if(p) { draft.patterns.push(copy(p)); const order=data().garmentTemplates.find(g=>g.id===draft.garmentId).patterns.map(v=>v.id); draft.patterns.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id)); } }
+      if (el.checked) { const p=sources().find(g=>g.id===draft.garmentId)?.patterns.find(p=>p.id===id); if(p) { draft.patterns.push(copy(p)); const order=sources().find(g=>g.id===draft.garmentId).patterns.map(v=>v.id); draft.patterns.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id)); } }
       else { draft.patterns=draft.patterns.filter(p=>p.id!==id); }
-      renderEditor();
+      renderEditor();dialog.querySelector(`[data-pattern="${id}"]`)?.focus({preventScroll:true});
     }
     if (el.id === 'catalog-file' && el.files[0]) {
       try {
@@ -141,14 +191,19 @@
       if(s[key].some(v=>v.id!==draft.id && v.name===draft.name && (kind==='pattern'||v.gender===draft.gender))) throw new Error('同名配置已存在，請修改名稱或編輯已有配置。');
       draft.fields.forEach(f=>{ if(isChoice(f)) { f.scope='common'; f.options=choiceOptions(f).join(','); f.defaults={}; f.body=''; f.min=''; f.max=''; } else f.scope=draft.patterns.length?'pattern':'direct'; });
       draft.fields.sort((a,b)=>Number(a.sort)-Number(b.sort)); draft.updatedAt=nowText();
+      if(kind==='product'){
+        draft.active ??= true;
+        draft.skus ||= [];
+        if(draft.mode==='淨體'&&!draft.skus.some(s=>s.recordOnly))draft.skus.push({id:uid('SKU'),fabric:'—',color:'—',style:'—',size:'僅記錄',recordOnly:true});
+      }
       const i=s[key].findIndex(v=>v.id===draft.id); if(i<0)s[key].push(copy(draft)); else s[key][i]=copy(draft);
-      saveStore(s); dialog.close(); renderLists(); showToast('配置已保存。');
+      saveStore(s); dialog.close(); renderLists(); if(kind==='product')window.orderAdmin?.refreshProducts(); showToast('配置已保存。');
     } catch(err) { error(err.message); }
   });
   document.addEventListener('click', e=>{
     const b=e.target.closest('[data-catalog]'); if(!b||!isOwner()) return;
     const a=b.dataset.catalog, id=b.dataset.id;
-    if(a==='new-pattern'||a==='new-product') return open(a==='new-pattern'?'pattern':'product');
+    if(a==='new-pattern')return open('pattern');
     if(a==='edit-pattern'||a==='edit-product') return open(a==='edit-pattern'?'pattern':'product',id);
     if(a==='delete-pattern'||a==='delete-product') {
       const s=data(), key=a==='delete-pattern'?'garmentTemplates':'products';
@@ -158,7 +213,7 @@
     if(a==='cancel') {dialog.close();return;}
     if(a==='template') {downloadTemplate();return;}
     if(a==='select-all-patterns') {
-      const source=data().garmentTemplates.find(g=>g.id===draft.garmentId);
+      const source=sources().find(g=>g.id===draft.garmentId);
       draft.patterns=[...(source?.patterns || []).map(p=>copy(draft.patterns.find(v=>v.id===p.id) || p)),...draft.patterns.filter(p=>!source?.patterns.some(v=>v.id===p.id))];
     }
     if(a==='clear-patterns') draft.patterns=[];
@@ -168,17 +223,21 @@
     if(a==='add-field') draft.fields.push({...field(),sort:draft.fields.length+1});
     if(a==='remove-field') draft.fields=draft.fields.filter(f=>f.id!==id);
     if(a==='initialize') {
-      const g=data().garmentTemplates.find(v=>v.id===draft.garmentId);
+      const g=sources().find(v=>v.id===draft.garmentId);
+      if(g&&!g.fields.length)return error('此來源沒有可初始化的字段，請直接添加字段。');
       if(!g||!draft.patterns.length) return error('請先選擇服裝並勾選版型。');
-      if(draft.fields.length&&!confirm('重新初始化會替換現有字段及手動修改，是否繼續？')) return;
+      const custom=draft.fields.filter(f=>!f.sourceFieldId);
+      if(draft.fields.length!==custom.length&&!confirm('重新初始化將更新版型字段及預設值，保留自訂字段。是否繼續？')) return;
       if(draft.patterns.some(p=>!g.patterns.some(v=>v.id===p.id))) return error('所選版型已從版型庫移除，請取消勾選後再初始化。');
       draft.patterns=draft.patterns.map(p=>copy(g.patterns.find(v=>v.id===p.id)));
-      draft.fields=g.fields.map((f,i)=>({...copy(f),id:uid('PF'),sourceFieldId:f.id,sort:i+1,defaults:Object.fromEntries(draft.patterns.map(p=>[p.id,f.defaults[p.id]??'']))}));
+      draft.fields=g.fields.map((f,i)=>({...copy(f),id:draft.fields.find(x=>x.sourceFieldId===f.id)?.id || uid('PF'),sourceFieldId:f.id,sort:i+1,defaults:Object.fromEntries(draft.patterns.map(p=>[p.id,f.defaults[p.id]??'']))}));
+      draft.fields.push(...custom);
       draft.garmentName=g.name;
     }
     renderEditor();
+    if(a==='add-field') dialog.querySelector('.catalog-field:last-child [data-key=name]')?.focus();
   });
-  document.querySelectorAll('[data-view="patterns"],[data-view="products"]').forEach(b=>b.addEventListener('click',renderLists));
+  document.querySelectorAll('[data-view="patterns"]').forEach(b=>b.addEventListener('click',renderLists));
   window.addEventListener('storage',renderLists);
   renderLists();
 })();

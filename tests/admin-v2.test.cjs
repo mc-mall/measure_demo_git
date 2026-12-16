@@ -121,3 +121,50 @@ test('A07–08: production snapshot, compatible fields and copy provenance', () 
   M.advance(m, 6);
   assert.equal(M.stages[m.stage], '已交付');
 });
+
+test('product configuration keeps each pattern baseline, common options and custom field validation', () => {
+  const part = {
+    good: 'shirt',
+    name: '襯衫',
+    mode: '定製',
+    patterns: [
+      { id: 'a', name: '40' },
+      { id: 'b', name: '42' },
+    ],
+    fields: [
+      {
+        id: 'collar',
+        name: '領圍',
+        type: 'number',
+        defaults: { a: '40', b: '42' },
+        min: '35',
+        max: '44',
+        required: true,
+      },
+      { id: 'note', name: '備註', type: 'text', defaults: { a: '加長' }, required: false },
+      { id: 'cuff', name: '袖口', type: 'select', options: '直角,圓角', required: true },
+      { id: 'shape', name: '特體', type: 'multiselect', options: '平肩,挺胸,溜肩', required: true },
+    ],
+  };
+  const member = { person: 'E', choices: { r: { qty: 1 } }, lines: [{ product: 'shirt' }], stage: 1, versions: [] };
+  const order = { id: 'o', rules: [{ id: 'r', parts: [part] }], people: [member] };
+  const fs = M.fields(order, member, { shirt: 'a' });
+  assert.equal(fs[0].base, 40);
+  assert.equal(fs[1].initial, '加長');
+  const values = Object.fromEntries(fs.map((f, i) => [f.key, ['1', '加長', '圓角', '平肩,挺胸'][i]]));
+  const record = (pattern, overrides = {}) =>
+    M.measure(order, member, { ...values, ...overrides }, null, '師傅', '2026-12-16', { shirt: pattern });
+  assert.throws(() => record('removed'), /版型/);
+  assert.throws(() => record('a', { [fs[0].key]: '5' }), /範圍/);
+  assert.throws(() => record('a', { [fs[2].key]: '' }), /補錄/);
+  assert.throws(() => record('a', { [fs[3].key]: '平肩,未知' }), /選項/);
+  assert.equal(member.versions.length, 0);
+  const first = record('a');
+  assert.deepEqual(
+    first.data.map((f) => f.final),
+    [41, '加長', '圓角', '平肩,挺胸'],
+  );
+  assert.equal(record('b').data[0].final, 43);
+  assert.equal(first.patterns.shirt.name, '40');
+  assert.equal(member.lines[0].pattern, '42');
+});

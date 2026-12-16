@@ -148,36 +148,79 @@ const OrderModel = (() => {
     m.version = null;
     return true;
   }
-  function fields(order, m) {
-    const out = new Map();
-    for (const rule of order.rules.filter((r) => m.choices[r.id]))
+  function measurementParts(order, m) {
+    const result = new Map();
+    for (const rule of order.rules.filter((r) => m.choices[r.id])) {
       for (const part of rule.parts) {
-        if (!['定製', '淨體'].includes(part.mode)) continue;
-        for (const f of part.fields) {
-          const key = JSON.stringify([part.good, f.id, f.name, f.unit]);
-          out.set(key, {
-            ...f,
-            key,
-            product: part.good,
-            garment: part.name,
-            pattern: part.pattern,
-            body: part.mode === '淨體' || Boolean(f.body),
-          });
-        }
+        if (part.fields.length || part.patterns?.length) result.set(part.good, part);
       }
-    return [...out.values()];
+    }
+    return [...result.values()];
   }
-  function measure(order, m, values, source, operator, date = today()) {
+  function fields(order, m, selected = {}) {
+    return measurementParts(order, m).flatMap((part) => {
+      const pattern = part.patterns?.find((p) => p.id === selected[part.good]);
+      return part.fields.map((f) => {
+        const numeric = !f.type || f.type === 'number';
+        const unit = f.unit ?? (numeric ? 'cm' : '');
+        const key = JSON.stringify([part.good, f.id, f.name, unit, ...(f.type ? [f.type] : [])]);
+        const preset = f.type ? (f.defaults?.[pattern?.id] ?? '') : f.base;
+        const body = numeric && (part.mode === '淨體' || preset === '' || preset == null);
+        const base = numeric && !body ? Number(preset) : '';
+        const initial = !numeric ? preset : body ? (f.body ?? '') : f.type ? '0' : '';
+        return {
+          ...f,
+          unit,
+          key,
+          base,
+          initial,
+          body,
+          product: part.good,
+          garment: part.name,
+          pattern: pattern?.name || part.pattern,
+          patternId: pattern?.id || '',
+          options: ['select', 'multiselect'].includes(f.type)
+            ? String(f.options)
+                .split(/[,，、\n]/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
+        };
+      });
+    });
+  }
+  function measure(order, m, values, source, operator, date = today(), selected = {}) {
     if (!order.people.includes(m) || m.stage < 1 || m.stage >= 4 || (source && source.person !== m.person))
       throw Error('無法為此員工建立版本');
-    const data = fields(order, m).map((f) => {
-      const value = values[f.key];
-      if (value == null || String(value).trim() === '' || !Number.isFinite(Number(value)))
-        throw Error('請補錄 ' + f.name);
-      const final = Number((Number(value) + (f.body ? 0 : f.base)).toFixed(2));
-      if (final <= 0) throw Error(f.name + ' · 尺寸須大於零');
+    const patterns = {};
+    for (const part of measurementParts(order, m)) {
+      if (!part.patterns?.length) continue;
+      const pattern = part.patterns.find((p) => p.id === selected[part.good]);
+      if (!pattern) throw Error('請選擇' + part.name + '的版型');
+      patterns[part.good] = clone(pattern);
+    }
+    const data = fields(order, m, selected).map((f) => {
+      const value = String(values[f.key] ?? '').trim();
+      if (!value) {
+        if (f.required || !f.type) throw Error('請補錄 ' + f.name);
+        return { ...f, value: '', final: '' };
+      }
+      if (f.type && f.type !== 'number') {
+        if (
+          (f.type === 'select' && !f.options.includes(value)) ||
+          (f.type === 'multiselect' && value.split(',').some((x) => !f.options.includes(x)))
+        )
+          throw Error('請檢查 ' + f.name + ' 的選項');
+        return { ...f, value, final: value };
+      }
+      if (!Number.isFinite(Number(value))) throw Error('請補錄 ' + f.name);
+      const final = Number((Number(value) + (f.body ? 0 : f.base)).toFixed(6));
+      if (final < 0 || (!f.type && final === 0)) throw Error(f.name + ' · 尺寸無效');
+      if (!f.body && ((f.min !== '' && final < Number(f.min)) || (f.max !== '' && final > Number(f.max))))
+        throw Error(f.name + ' · 成衣尺寸超出配置範圍');
       return { ...f, value: Number(value), final };
     });
+    for (const line of m.lines) if (patterns[line.product]) line.pattern = patterns[line.product].name;
     const v = {
       id: id('V'),
       person: m.person,
@@ -186,6 +229,7 @@ const OrderModel = (() => {
       date,
       operator,
       source: source?.id || '',
+      patterns,
       data,
     };
     delete m.draft;
@@ -394,6 +438,7 @@ const OrderModel = (() => {
     checkAudience,
     select,
     fields,
+    measurementParts,
     measure,
     advance,
     seed,

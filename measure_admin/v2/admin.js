@@ -376,7 +376,7 @@ window.orderAdmin = (() => {
                     rulesTable(false) +
                     '<p>開放後鎖定商品及選擇規則，可繼續加入員工。</p>',
                   () => {
-                    M.checkConfig(db, order);
+                    M.checkConfig({ ...db, goods: catalogGoods() }, order);
                     order.state = '辦理中';
                     save('已開放辦理');
                   },
@@ -474,6 +474,10 @@ window.orderAdmin = (() => {
             : '停用後不能在新訂單選用，已有訂單及明細保留原規格。'
           : ''),
       () => {
+        if (!item.org)
+          return updateProduct(item, (target) => {
+            target.active = !item.active;
+          });
         item.active = !item.active;
         save();
       },
@@ -830,35 +834,100 @@ window.orderAdmin = (() => {
 
   const genders = ['通用', '男', '女'];
   const spec = (s) => [s.size, s.color, s.fabric, s.style].join(' · ');
+  // Configured products are owned by the original catalog. Do not duplicate their
+  // editable schemas in V2 storage. Existing simple products stay local until edited.
+  function catalogGoods() {
+    const products = (loadStore().products || []).map((p) => ({
+      ...p,
+      shared: true,
+      active: p.active !== false,
+      category: p.category || '',
+      use: p.use || '企業制服',
+      mode: p.mode || '定製',
+      pattern: p.patterns.map((x) => x.name).join(' / '),
+      skus: (p.skus || []).filter((s) => Boolean(s.recordOnly) === (p.mode === '淨體')),
+    }));
+    return [...products.reverse(), ...db.goods.filter((g) => !products.some((p) => p.id === g.id))];
+  }
+  function editProduct(g) {
+    if (!g) return ProductCatalog.edit();
+    const existing = byId(loadStore().products || [], g.id);
+    if (existing) return ProductCatalog.edit(existing);
+    const pattern = g.pattern ? { id: 'base-' + g.id, name: g.pattern } : null;
+    ProductCatalog.edit({
+      ...g,
+      gender: g.gender === '通用' ? '' : g.gender,
+      patterns: pattern ? [pattern] : [],
+      garmentId: pattern?.id || '',
+      garmentName: pattern ? g.name : '',
+      fields: g.fields.map((f, i) => ({
+        id: f.id,
+        name: f.name,
+        type: 'number',
+        sort: i + 1,
+        sourceFieldId: pattern ? f.id : undefined,
+        defaults: pattern ? { [pattern.id]: String(f.base) } : {},
+        required: true,
+      })),
+      skus: g.skus.map((s) => ({ ...s, recordOnly: g.mode === '淨體' })),
+    });
+  }
+  function updateProduct(g, mutate) {
+    if (!g.shared) {
+      mutate(g);
+      save();
+      return;
+    }
+    const store = loadStore(),
+      product = byId(store.products, g.id);
+    if (!product) throw Error('產品已更新，請重新載入');
+    product.skus ||= [];
+    mutate(product);
+    saveStore(store);
+    all('dialog.v2').forEach((d) => d.close());
+    render();
+    showToast('配置已更新，已保存的訂單明細維持不變');
+  }
   function goodsPage() {
-    const goods = db.goods.filter(
+    const goods = catalogGoods().filter(
       (g) =>
-        matches(g.name, g.id, g.category, ...g.skus.map((s) => s.id + ' ' + spec(s))) &&
+        matches(g.name, g.id, g.category, g.garmentName, ...g.skus.map((s) => s.id + ' ' + spec(s))) &&
+        (!filter.gender || g.gender === filter.gender) &&
         (!filter.use || g.use === filter.use) &&
         (!filter.mode || g.mode === filter.mode),
     );
     return (
-      title('商品檔案', plus('新增商品', newGood)) +
+      title(
+        '產品配置',
+        plus('創建產品', () => editProduct()),
+        '按性別配置師傅量身時使用的版型和字段，實物規格在 SKU 中維護。',
+      ) +
       box(
         tools(
-          search('搜尋商品、SKU 或面料'),
+          search('搜尋產品、版型來源或 SKU'),
+          dropdown('gender', '全部性別', genders),
           dropdown('use', '全部用途', ['企業制服', '校服']),
           dropdown('mode', '全部方式', ['定製', '標準尺碼', '直接配發', '淨體']),
           button('重設', reset, 'quiet'),
         ) +
-          list(['商品 / 編號', '用途 / 分類', '適用', '處理方式', 'SKU', '引用訂單', '狀態', '操作'], goods, (g) => [
-            sub(g.name, g.id),
-            sub(g.use, g.category),
-            e(g.gender),
-            sub(g.mode, g.pattern),
-            g.skus.length,
-            db.orders.filter((o) => o.rules.some((r) => r.parts.some((p) => p.good === g.id))).length,
-            state(g.active ? '啟用' : '已停用'),
-            row(
-              button('查看 SKU', () => skuPage(g)),
-              button(g.active ? '停用' : '啟用', () => toggle(g)),
-            ),
-          ]),
+          list(
+            ['產品名稱 / ID', '歸屬性別', '服裝來源', '適用版型', '量體字段', '處理方式', '狀態', '操作'],
+            goods,
+            (g) => [
+              sub(g.name, g.id),
+              e(g.gender),
+              e(g.garmentName || (g.shared ? '自主配置' : '原有商品')),
+              g.patterns?.length ? button(g.patterns.length + ' 個', () => skuPage(g)) : e(g.pattern || '—'),
+              g.fields.length + ' 項',
+              sub(g.mode, g.use),
+              state(g.active ? '啟用' : '已停用'),
+              row(
+                button('編輯', () => editProduct(g)),
+                button('查看 SKU', () => skuPage(g)),
+                button(g.active ? '停用' : '啟用', () => toggle(g)),
+              ),
+            ],
+          ),
       )
     );
   }
@@ -880,21 +949,33 @@ window.orderAdmin = (() => {
               modal('新增 SKU · ' + g.name, skuFields(), (v) => {
                 const s = skuFrom(v);
                 if (g.skus.some((k) => spec(k) === spec(s))) throw Error('已有相同規格，請直接複用');
-                g.skus.push(s);
-                save('已新增 SKU，現有訂單不變');
-                skuPage(g);
+                updateProduct(g, (product) => product.skus.push(s));
+                skuPage(byId(catalogGoods(), g.id));
               }),
             )
           : '',
       ) +
         table(
           ['SKU 編號', '面料', '款式', '顏色', '規格'],
-          g.skus.map((s) => [s.id, e(s.fabric), e(s.style), e(s.color), e(s.size)]),
+          g.skus.map((s) => [e(s.id), e(s.fabric), e(s.style), e(s.color), e(s.size)]),
+          '尚未新增 SKU。產品配置已保存，加入實物訂單前請先新增規格。',
         ) +
         (g.fields.length
           ? table(
-              ['量身欄位', '基準', '單位'],
-              g.fields.map((f) => [e(f.name), g.mode === '淨體' ? '—' : f.base, e(f.unit)]),
+              ['量身欄位', '類型', '版型基準 / 選項'],
+              g.fields.map((f) => [
+                e(f.name),
+                { text: '文本', number: '數字', select: '單選', multiselect: '多選' }[f.type] || '數字',
+                e(
+                  g.shared
+                    ? ['select', 'multiselect'].includes(f.type)
+                      ? f.options
+                      : g.patterns.map((p) => p.name + ' · ' + (f.defaults[p.id] ?? '—')).join(' / ') || '直接錄入'
+                    : g.mode === '淨體'
+                      ? '—'
+                      : f.base + ' ' + f.unit,
+                ),
+              ]),
             )
           : '') +
         '<h3>引用訂單</h3>' +
@@ -912,126 +993,23 @@ window.orderAdmin = (() => {
       true,
     );
   }
-  function newGood() {
-    const patterns = (loadStore().garmentTemplates || []).flatMap((t) =>
-      t.patterns.map((p) => ({
-        name: t.name + ' · ' + p.name,
-        id: p.id,
-        fields: t.fields
-          .filter((f) => f.defaults[p.id] != null && f.defaults[p.id] !== '')
-          .map((f) => ({ id: f.id, name: f.name, base: +f.defaults[p.id], unit: 'cm' })),
-      })),
-    );
-    const d = modal(
-      '新增商品',
-      grid(
-        field('商品名稱', input('name')),
-        field('分類', input('category')),
-        field('用途', select('use', ['企業制服', '校服'])),
-        field('適用對象', select('gender', genders)),
-      ) +
-        '<div id="reuse"></div>' +
-        field('處理方式', select('mode', ['標準尺碼', '定製', '直接配發', '淨體'])) +
-        '<div id="pattern" class="stack"></div><div id="sku" class="stack"><h3>首個 SKU</h3>' +
-        skuFields() +
-        '</div>',
-      (v) => {
-        if (db.goods.some((g) => g.name === v.name && g.gender === v.gender && g.use === v.use))
-          throw Error('同名商品已存在，請在「查看 SKU」新增規格');
-        const t = patterns.find((x) => x.id === v.template);
-        const body = v.mode === '淨體';
-        const fields = t
-          ? t.fields
-          : v.fields
-            ? v.fields
-                .split(/\n/)
-                .filter((s) => s.trim())
-                .map((s) => {
-                  const [name, base, unit] = s.split(/[,，]/).map((s) => s.trim());
-                  if (!name || (!body && !(Number(base) > 0 && Number.isFinite(+base))))
-                    throw Error('請依格式填入欄位和正數基準');
-                  return { name, base: body ? 0 : +base, unit: unit || 'cm', id: M.id('F') };
-                })
-            : [];
-        if (
-          (body || v.mode === '定製') &&
-          (!fields.length || new Set(fields.map((f) => f.name)).size !== fields.length)
-        )
-          throw Error('請提供不重複的量身欄位及基準');
-        const { name, category, use, mode, gender } = v;
-        db.goods.unshift({
-          id: M.id('P'),
-          name,
-          category,
-          use,
-          mode,
-          gender,
-          active: true,
-          pattern: t?.name || v.pattern || '',
-          fields,
-          skus: [body ? skuFrom({ fabric: '—', style: '—', size: '僅記錄', color: '—' }) : skuFrom(v)],
-        });
-        filter = {};
-        page = 1;
-        save('商品已建立');
-      },
-      '建立商品',
-    );
-    $('[name=name]', d).oninput = (ev) => {
-      const q = ev.target.value.trim();
-      const found = db.goods.filter((g) => q && g.name.includes(q));
-      $('#reuse', d).innerHTML = found.length
-        ? '可複用商品　' + found.map((g) => button(g.name + ' · ' + g.id, () => skuPage(g))).join('')
-        : '';
-      bind(d);
-    };
-    const mode = $('[name=mode]', d),
-      area = $('#pattern', d);
-    mode.onchange = () => {
-      const body = mode.value === '淨體',
-        custom = mode.value === '定製';
-      $('#sku', d).hidden = body;
-      all('#sku input', d).forEach((i) => (i.disabled = body));
-      area.innerHTML =
-        (custom
-          ? field(
-              '引用服裝版型（數字基準按 cm）',
-              select('template', [['', '手動建立'], ...patterns.map((t) => [t.id, t.name])], '', ''),
-            )
-          : '') + '<div class="stack" id="manual"></div>';
-      const manual = () =>
-        ($('#manual', d).innerHTML =
-          (custom ? field('版型名稱', input('pattern')) : '') +
-          (custom || body
-            ? field(
-                body ? '淨體欄位，每行一項（cm）' : '每行填入「欄位, 基準, 單位」',
-                `<textarea required name="fields" rows="3" placeholder="${body ? '淨胸圍' : '袖長,60,cm'}"></textarea>`,
-              )
-            : ''));
-      manual();
-      if (custom)
-        $('[name=template]', d).onchange = (ev) => {
-          const t = patterns.find((x) => x.id === ev.target.value);
-          if (!t) manual();
-          else
-            $('#manual', d).innerHTML = e(
-              t.fields.map((f) => f.name + ' ' + f.base + ' cm').join('、') || '未設定基準',
-            );
-        };
-    };
-  }
   function ruleDetail(r) {
     const parts = r.parts
       .map(
         (a) =>
-          sub(a.name + ' × ' + a.qty, a.good + ' · ' + a.mode + ' · ' + (a.pattern || '無版型')) +
+          sub(
+            a.name + ' × ' + a.qty,
+            a.good + ' · ' + a.mode + ' · ' + (a.patterns?.map((p) => p.name).join(' / ') || a.pattern || '無版型'),
+          ) +
           table(
             ['SKU', '面料', '款式', '顏色', '規格'],
             a.skus.map((s) => [e(s.id), e(s.fabric), e(s.style), e(s.color), e(s.size)]),
           ) +
           (a.fields.length
             ? '<small>' +
-              a.fields.map((f) => e(f.name + (a.mode === '淨體' ? '' : ' ' + f.base + ' ' + f.unit))).join('、') +
+              a.fields
+                .map((f) => e(f.name + (a.mode === '淨體' || f.type ? '' : ' ' + f.base + ' ' + f.unit)))
+                .join('、') +
               '</small>'
             : ''),
       )
@@ -1045,7 +1023,11 @@ window.orderAdmin = (() => {
         button(r.name, () => ruleDetail(r), 'name') + '<small>' + (r.parts.length > 1 ? '組合' : '單品') + '</small>',
         e(r.gender),
         r.parts.map((a) => e(a.name) + ' × ' + a.qty).join('<br>'),
-        r.parts.map((a) => e(a.pattern || a.skus.map((s) => s.size).join(' / '))).join('<br>'),
+        r.parts
+          .map((a) =>
+            e(a.patterns?.map((p) => p.name).join(' / ') || a.pattern || a.skus.map((s) => s.size).join(' / ')),
+          )
+          .join('<br>'),
         r.min === r.max ? '固定 ' + r.min : r.min + ' – ' + r.max,
         r.group ? e(r.group) + ' · ' + r.floor + ' – ' + r.limit : '—',
         ...(edit
@@ -1100,7 +1082,7 @@ window.orderAdmin = (() => {
     );
   }
   function ruleEditor(r) {
-    const items = db.goods.filter((g) => g.active);
+    const items = catalogGoods().filter((g) => g.active);
     const d = modal(
       r ? '編輯選擇項目' : '新增單品或組合',
       grid(
@@ -1115,18 +1097,25 @@ window.orderAdmin = (() => {
           items.map((g, i) => {
             const a = r?.parts.find((p) => p.good === g.id);
             return [
-              sub(g.name, g.pattern || g.mode),
+              sub(
+                g.name,
+                g.gender + ' · ' + g.mode + (g.patterns?.length ? ' · ' + g.patterns.length + ' 個版型' : ''),
+              ),
               num('qty' + i, a?.qty || 1, 1),
-              `<div class="stack">${g.skus
-                .map((s) =>
-                  checked(
-                    'sku' + i,
-                    s.id,
-                    spec(s) + ' · ' + s.id,
-                    a?.skus.some((k) => s.id === k.id),
-                  ),
-                )
-                .join('')}</div>`,
+              `<div class="stack">${
+                !g.skus.length
+                  ? '請先在產品配置新增 SKU'
+                  : g.skus
+                      .map((s) =>
+                        checked(
+                          'sku' + i,
+                          s.id,
+                          spec(s) + ' · ' + s.id,
+                          a?.skus.some((k) => s.id === k.id),
+                        ),
+                      )
+                      .join('')
+              }</div>`,
             ];
           }),
         ) +
@@ -1143,7 +1132,8 @@ window.orderAdmin = (() => {
               name: g.name,
               qty: +v['qty' + i],
               skus,
-              pattern: g.pattern,
+              pattern: g.shared ? '' : g.pattern,
+              patterns: g.patterns,
               mode: g.mode,
               fields: g.fields,
             }),
@@ -1489,9 +1479,9 @@ window.orderAdmin = (() => {
             e(f.garment),
             e(f.pattern || '—'),
             e(f.name),
-            f.body ? '—' : f.base,
-            f.body ? '—' : (f.value > 0 ? '+' : '') + f.value,
-            f.final + ' ' + e(f.unit),
+            f.body || f.base === '' ? '—' : e(f.base),
+            f.body || f.base === '' || f.value === '' ? '—' : (f.value > 0 ? '+' : '') + e(f.value),
+            f.final === '' ? '—' : e(f.final) + ' ' + e(f.unit),
           ]),
           '標準尺碼或直接配發，無需額外尺寸',
         ),
@@ -1501,18 +1491,25 @@ window.orderAdmin = (() => {
     );
   }
   function measurement(m) {
-    const fs = M.fields(order, m),
-      history = versions(person(m));
-    const draft = m.draft;
-    const saveDraft = () => {
+    const history = versions(person(m)),
+      draft = m.draft,
+      selected = { ...draft?.selected };
+    const parts = M.measurementParts(order, m).filter((p) => p.patterns?.length);
+    let fs = [];
+    function read() {
       const data = new FormData($('form', d));
+      return Object.fromEntries(fs.map((f, i) => [f.key, data.getAll('val' + i).join(',')]));
+    }
+    function saveDraft() {
+      const form = $('form', d);
       m.draft = {
-        source: data.get('source'),
-        operator: data.get('operator'),
-        values: Object.fromEntries(fs.map((f, i) => [f.key, data.get('val' + i)])),
+        source: form.elements.source.value,
+        operator: form.elements.operator.value,
+        selected,
+        values: read(),
       };
       save('已暫存本單量身草稿');
-    };
+    }
     const d = modal(
       '量身建檔 · ' + memberTitle(m),
       sub(order.name, current().name + ' · ' + person(m).id) +
@@ -1525,59 +1522,104 @@ window.orderAdmin = (() => {
                 ['', '空白新增'],
                 ...history.map((v) => [v.id, byId(db.orders, v.order).name + ' · V' + v.no + ' · ' + v.date]),
               ],
-              '',
+              draft?.source || '',
               '',
             ),
           ),
           field('師傅 / 操作人', input('operator', draft?.operator ?? operator())),
         ) +
-        '<small>僅複製相同商品、欄位和單位的數值，微調按本單基準重新計算。缺項請補錄。</small>' +
-        table(
-          ['商品', '版型', '欄位', '基準', '淨體值 / 微調', '結果'],
-          fs.map((f, i) => [
-            e(f.garment),
-            e(f.pattern || '—'),
-            e(f.name),
-            f.body ? '—' : f.base,
-            input(
-              'val' + i,
-              draft?.values[f.key] ?? '',
-              `type="number" step="0.01" required aria-label="${e(f.name)}"`,
+        '<small>僅複製相同產品、欄位類型及單位的數值，微調按本單基準重新計算。缺項請補錄。</small>' +
+        grid(
+          ...parts.map((part, i) =>
+            field(
+              part.name + ' · 適用版型',
+              select(
+                'pattern' + i,
+                [['', '請選擇版型'], ...part.patterns.map((p) => [p.id, p.name])],
+                selected[part.good],
+              ),
             ),
-            `<output id="result${i}"></output> ${e(f.unit)}`,
-          ]),
-          '僅含標準尺碼或直接配發，確認後完成量身',
+          ),
         ) +
+        '<div class="measure-rows"></div>' +
         bar('<small>保存將新增本單版本並標記完成量身，原版本保持不變。</small>', secondary('暫存草稿', saveDraft)),
       (v) => {
-        M.measure(
-          order,
-          m,
-          Object.fromEntries(fs.map((f, i) => [f.key, v['val' + i]])),
-          byId(history, v.source),
-          v.operator,
-        );
+        M.measure(order, m, read(), byId(history, v.source), v.operator, M.today(), selected);
         save('量身版本已保存');
       },
       '保存新版本',
       true,
     );
-    const update = () =>
+    function control(f, i, v) {
+      const k = 'val' + i,
+        attrs = `aria-label="${e(f.name)}" ${!f.type || f.required ? 'required' : ''}`;
+      if (f.type === 'select') return select(k, [['', '請選擇'], ...f.options], v, attrs);
+      if (f.type === 'multiselect')
+        return row(...f.options.map((x) => checked(k, x, x, String(v).split(',').includes(x))));
+      if (f.type === 'text') return input(k, v, attrs);
+      return input(k, v, `type="number" step="any" ${attrs}`);
+    }
+    function update() {
+      const vals = read();
       fs.forEach((f, i) => {
-        const v = $('[name=val' + i + ']', d).value;
-        $('#result' + i, d).textContent = v === '' ? '—' : Number(((f.body ? 0 : f.base) + Number(v)).toFixed(2));
+        const v = vals[f.key],
+          n = !f.type || f.type === 'number';
+        $('#result' + i, d).textContent = !v
+          ? '—'
+          : n
+            ? Number((Number(v) + (f.body ? 0 : f.base)).toFixed(6)) + ' ' + f.unit
+            : v;
       });
-    if (draft) $('[name=source]', d).value = draft.source;
+    }
+    function draw(values = {}) {
+      fs = M.fields(order, m, selected);
+      $('.measure-rows', d).innerHTML = table(
+        ['商品', '版型', '欄位', '基準', '淨體值 / 微調 / 選項', '結果'],
+        fs.map((f, i) => [
+          e(f.garment),
+          e(f.pattern || '—'),
+          e(f.name) +
+            (f.required ? ' *' : '') +
+            (f.hint ? `<small>${e(f.hint)}</small>` : '') +
+            (f.warningEnabled ? '<small class="warn">請留意放量並試穿</small>' : ''),
+          e(f.base === '' ? '—' : f.base),
+          control(f, i, values[f.key] ?? f.initial),
+          `<output id="result${i}"></output>`,
+        ]),
+        '無額外量身欄位',
+      );
+      update();
+    }
+    draw(draft?.values);
+    parts.forEach((part, i) => {
+      $('[name=pattern' + i + ']', d).onchange = (ev) => {
+        const vals = read();
+        selected[part.good] = ev.target.value;
+        for (const f of fs) if (f.product === part.good && !f.options.length) delete vals[f.key];
+        draw(vals);
+      };
+    });
     $('[name=source]', d).onchange = (ev) => {
       const src = byId(history, ev.target.value);
-      fs.forEach((f, i) => {
-        $('[name=val' + i + ']', d).value = src?.data.find((a) => a.key === f.key && a.body === f.body)?.value ?? '';
+      parts.forEach((part, i) => {
+        const id = src?.patterns?.[part.good]?.id;
+        selected[part.good] = part.patterns.some((p) => p.id === id) ? id : '';
+        $('[name=pattern' + i + ']', d).value = selected[part.good];
       });
-      update();
+      const vals = {};
+      for (const f of M.fields(order, m, selected)) {
+        const prior = src?.data.find((a) => a.key === f.key && a.body === f.body);
+        if (prior) vals[f.key] = prior.value;
+      }
+      draw(vals);
     };
     d.oninput = update;
-    update();
   }
   if (isOwner()) open('center');
-  return { open };
+  return {
+    open,
+    refreshProducts() {
+      if (view === 'goods') reset();
+    },
+  };
 })();
