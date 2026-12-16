@@ -2,7 +2,7 @@ window.orderAdmin = (() => {
   const M = OrderModel,
     e = escapeHtml;
   const icons = {
-    center: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M8 8h8M8 12h8M8 16h5',
+    orders: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M8 8h8M8 12h8M8 16h5',
     goods: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
     companies: 'M3 21h18M5 21V3h10v18M15 9h5v12M8 7h4m-4 4h4m-4 4h4',
     staff:
@@ -25,7 +25,7 @@ window.orderAdmin = (() => {
     logout: 'M11 4H4v16h7M9 12h12m-5-5 5 5-5 5',
   };
   const icon = (key) =>
-    `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[key] || icons.center}"/></svg>`;
+    `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[key] || icons.orders}"/></svg>`;
   for (const btn of [...navButtons, document.querySelector('#logout')]) {
     const k = btn.dataset.view || 'logout';
     btn.insertAdjacentHTML(
@@ -61,10 +61,13 @@ window.orderAdmin = (() => {
   function load() {
     raw = localStorage.getItem(M.key);
     db = raw ? JSON.parse(raw) : M.seed();
-    if (!raw) {
-      raw = JSON.stringify(db);
-      localStorage.setItem(M.key, raw);
-    }
+    const store = loadStore();
+    const firstLink = !store.archiveOrdersLinked;
+    M.linkOrders(db, store, catalogGoods());
+    const next = JSON.stringify(db);
+    if (next !== raw) localStorage.setItem(M.key, next);
+    raw = next;
+    if (firstLink) saveStore(store);
   }
   function save(note = '已保存') {
     if (!isOwner() || raw !== localStorage.getItem(M.key)) throw Error('其他視窗已更新資料，請重新載入頁面');
@@ -115,7 +118,6 @@ window.orderAdmin = (() => {
       {
         辦理中: 'blue',
         已完成: 'green',
-        草稿: 'amber',
         啟用: 'green',
         衝突: 'red',
         失敗: 'red',
@@ -133,7 +135,6 @@ window.orderAdmin = (() => {
     `<div class="scroll"><table><thead><tr>${heads.map((h) => `<th>${e(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((v) => `<td>${v}</td>`).join('')}</tr>`).join('') || `<tr><td class="empty" colspan="${heads.length}">${e(empty)}</td></tr>`}</tbody></table></div>`;
   const field = (name, control) => `<label><span>${e(name)}</span>${control}</label>`;
   const input = (k, v = '', opts = 'required') => `<input name="${e(k)}" value="${e(v)}" ${opts}>`;
-  const num = (k, v, min = 0, max = 999) => input(k, v, `type="number" required min="${min}" max="${max}"`);
   const options = (list, val) =>
     list
       .map((item) => {
@@ -193,14 +194,21 @@ window.orderAdmin = (() => {
     downloadCsvBlob(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }), name + '.csv');
   }
   function open(name) {
-    document
-      .querySelector('.admin-shell')
-      .classList.toggle('modern', ['center', 'staff', 'companies', 'goods'].includes(name));
-    if (!isOwner() || !['center', 'staff', 'companies', 'goods'].includes(name)) return;
-    load();
+    const modern = ['staff', 'companies', 'goods'].includes(name);
+    $('.admin-shell').classList.toggle('modern', modern);
+    if (!modern && name !== 'orders') return;
+    if (isOwner()) load();
     view = name;
-    root = $('#view-' + view);
     order = null;
+    if (name === 'orders') {
+      root = $('#order-roster');
+      root.hidden = true;
+      $('#order-list').hidden = false;
+      orderClientFilter.value = '';
+      renderOrders();
+      return;
+    }
+    root = $('#view-' + view);
     reset();
   }
   function reset() {
@@ -212,7 +220,8 @@ window.orderAdmin = (() => {
   function detail(o, t = '員工名單') {
     order = o;
     tab = t;
-    view = 'center';
+    $('#order-list').hidden = true;
+    root.hidden = false;
     reset();
   }
   const matches = (...v) =>
@@ -240,10 +249,8 @@ window.orderAdmin = (() => {
     );
   }
   function render() {
-    if (!root || !isOwner()) return;
-    const content = order
-      ? orderPage()
-      : { center: orders, staff: staffPage, companies: companies, goods: goodsPage }[view]();
+    if (!root || !isOwner() || (view === 'orders' && !order)) return;
+    const content = order ? orderPage() : { staff: staffPage, companies: companies, goods: goodsPage }[view]();
     root.innerHTML = content;
     bind(root);
     for (const el of all('[data-filter]', root))
@@ -257,175 +264,34 @@ window.orderAdmin = (() => {
         if (pos != null) next.setSelectionRange(pos, pos);
       };
   }
-  function orders() {
-    const filtered = db.orders.filter(
-      (o) =>
-        (!filter.client || o.client === filter.client) &&
-        (!filter.state || o.state === filter.state) &&
-        matches(o.name, o.id, client(o.client).name),
-    );
-    const stats = [
-      ['全部訂單', 'center', 'blue'],
-      ['辦理中', 'clock', 'purple'],
-      ['草稿', 'draft', 'amber'],
-      ['已完成', 'check', 'green'],
-    ];
-    const cards = stats
-      .map(
-        ([name, k, tone], i) =>
-          `<div class="stat"><span class="tile ${tone}">${icon(k)}</span><div>${e(name)}<strong>${db.orders.filter((o) => !i || o.state === name).length}</strong></div></div>`,
-      )
-      .join('');
-    const rows = list(['訂單名稱 / 編號', '企業客戶', '訂單日期', '狀態', '服裝確認人數', '操作'], filtered, (o) => {
-      const n = o.people.length,
-        done = o.people.filter((m) => m.stage).length;
-      return [
-        button(o.name, () => detail(o), 'name') + `<small>${e(o.id)}</small>`,
-        e(client(o.client).name),
-        e(o.date),
-        state(o.state),
-        `<div class="progress"><progress value="${done}" max="${n || 1}"></progress>${done} / ${n}</div>`,
-        row(
-          button('管理', () => detail(o)),
-          button('配置', () => detail(o, '商品與規則')),
-        ),
-      ];
-    });
-    return (
-      title(
-        '訂單管理',
-        row(
-          secondary(
-            '匯出訂單',
-            () =>
-              download('訂單', [
-                ['訂單編號', '名稱', '客戶', '日期', '狀態', '名單人數', '已確認'],
-                ...filtered.map((o) => [
-                  o.id,
-                  o.name,
-                  client(o.client).name,
-                  o.date,
-                  o.state,
-                  o.people.length,
-                  o.people.filter((m) => m.stage).length,
-                ]),
-              ]),
-            'down',
-          ),
-          plus('新增訂單', () => orderEditor()),
-        ),
-      ) +
-      `<div class="stats">${cards}</div>` +
-      box(
-        tools(
-          search('搜尋訂單名稱或編號'),
-          dropdown('client', '全部客戶', clients()),
-          dropdown('state', '全部狀態', ['辦理中', '草稿', '已完成']),
-          button('重設', reset, 'quiet'),
-        ) + rows,
-      )
-    );
-  }
-  function orderEditor(o) {
-    modal(
-      o ? '編輯訂單' : '新增訂單',
-      field(
-        '所屬客戶',
-        o
-          ? e(current().name)
-          : select(
-              'client',
-              clients().filter(([k]) => client(k).active),
-              filter.client,
-            ),
-      ) +
-        field('訂單名稱', input('name', o?.name)) +
-        grid(
-          field('訂單編號', o ? e(o.id) : input('id', M.id('ORD'))),
-          field('訂單日期', input('date', o?.date || M.today(), 'type="date" required')),
-        ),
-      (v) => {
-        if (o) Object.assign(o, { name: v.name, date: v.date });
-        else {
-          if (byId(db.orders, v.id)) throw Error('訂單編號已存在');
-          order = { ...v, people: [], rules: [], state: '草稿' };
-          db.orders.unshift(order);
-          tab = '員工名單';
-          filter = {};
-          page = 1;
-        }
-        save(o ? '訂單已更新' : '草稿已建立，請加入員工及配置商品');
-      },
-      o ? '保存' : '建立草稿',
-    );
-  }
   function orderPage() {
-    const draft = order.state === '草稿',
-      edit = writable();
-    const tabs = ['員工名單', '商品與規則', '服裝明細', '量身版本', '執行進度'];
-    const actions =
-      edit && draft
-        ? row(
-            secondary('編輯訂單', () => orderEditor(order)),
-            button(
-              '開放辦理',
-              () =>
-                modal(
-                  '核對並開放辦理',
-                  `<p>${e(order.name)} · ${order.people.length} 人 · ${order.rules.length} 項選擇</p>` +
-                    rulesTable(false) +
-                    '<p>開放後鎖定商品及選擇規則，可繼續加入員工。</p>',
-                  () => {
-                    M.checkConfig({ ...db, goods: catalogGoods() }, order);
-                    order.state = '辦理中';
-                    save('已開放辦理');
-                  },
-                  '確認開放',
-                  true,
-                ),
-              'primary',
-            ),
-          )
-        : !current().active
-          ? tag('客戶已停用', 'red')
-          : edit && order.people.every((m) => m.stage === 6)
-            ? button(
-                '完成訂單',
-                () => {
-                  order.state = '已完成';
-                  save();
-                },
-                'primary',
-              )
-            : '';
+    const tabs = ['員工名單', '服裝明細', '量身版本', '執行進度'];
     return (
       bar(
         button(
-          '訂單管理',
+          '訂單列表',
           () => {
             order = null;
-            reset();
+            root.hidden = true;
+            $('#order-list').hidden = false;
+            renderOrders();
           },
           'link',
           'back',
         ),
         state(order.state),
       ) +
-      title(order.name, actions, [order.id, current().name, order.date, order.people.length + ' 人'].join('  ·  ')) +
+      title(order.name, '', [order.number, current().name, order.people.length + ' 人'].join('  ·  ')) +
       box(
         `<div class="tabs">${tabs.map((t) => button(t, () => detail(order, t), t === tab ? 'chosen' : 'quiet')).join('')}</div>` +
-          {
-            員工名單: () => roster(false),
-            商品與規則: config,
-            服裝明細: linesPage,
-            量身版本: versionsPage,
-            執行進度: () => roster(true),
-          }[tab](),
+          { 員工名單: () => roster(false), 服裝明細: linesPage, 量身版本: versionsPage, 執行進度: () => roster(true) }[
+            tab
+          ](),
       )
     );
   }
   function goOrder(id) {
-    switchView('center');
+    switchView('orders');
     detail(byId(db.orders, id));
   }
 
@@ -449,9 +315,9 @@ window.orderAdmin = (() => {
                 render();
               }),
               button(db.orders.filter((o) => o.client === c.id).length + ' 單', () => {
-                switchView('center');
-                filter.client = c.id;
-                render();
+                switchView('orders');
+                orderClientFilter.value = c.id;
+                renderOrders();
               }),
               state(c.active ? '啟用' : '已停用'),
               row(
@@ -467,8 +333,7 @@ window.orderAdmin = (() => {
   function toggle(item) {
     modal(
       item.active ? '確認停用' : '確認啟用',
-      `<p>${e(item.name)}</p>` +
-        (item.active ? '停用後將暫停辦理此客戶的訂單，歷史資料仍可查閱。' : ''),
+      `<p>${e(item.name)}</p>` + (item.active ? '停用後將暫停辦理此客戶的訂單，歷史資料仍可查閱。' : ''),
       () => {
         item.active = !item.active;
         save();
@@ -689,7 +554,7 @@ window.orderAdmin = (() => {
     const headers = progress ? ['員工編號', '目標狀態', '日期'] : rosterHeaders;
     const d = modal(
       progress ? '導入執行進度' : '導入員工名單',
-      sub(order.name, current().name + ' · ' + order.id) +
+      sub(order.name, current().name + ' · ' + order.number) +
         field(
           '選擇 Excel 或 CSV（工號欄請設為文字）',
           '<input type="file" name="file" required accept=".csv,.xlsx,.tsv">',
@@ -868,9 +733,17 @@ window.orderAdmin = (() => {
       (g) => matches(g.name, g.id, g.garmentName) && (!filter.gender || g.gender === filter.gender),
     );
     return (
-      title('產品配置', plus('創建產品', () => editProduct()), '按性別配置師傅量身時使用的版型和字段。') +
+      title(
+        '產品配置',
+        plus('創建產品', () => editProduct()),
+        '按性別配置師傅量身時使用的版型和字段。',
+      ) +
       box(
-        tools(search('搜尋產品名稱、ID 或服裝來源'), dropdown('gender', '全部性別', genders), button('重設', reset, 'quiet')) +
+        tools(
+          search('搜尋產品名稱、ID 或服裝來源'),
+          dropdown('gender', '全部性別', genders),
+          button('重設', reset, 'quiet'),
+        ) +
           list(['產品名稱 / ID', '歸屬性別', '服裝來源', '適用版型', '量體字段', '操作'], goods, (g) => [
             sub(g.name, g.id),
             e(g.gender),
@@ -882,169 +755,11 @@ window.orderAdmin = (() => {
       )
     );
   }
-  function ruleDetail(r) {
-    const parts = r.parts
-      .map(
-        (a) =>
-          sub(
-            a.name + ' × ' + a.qty,
-            a.good + ' · ' + a.mode + ' · ' + (a.patterns?.map((p) => p.name).join(' / ') || a.pattern || '無版型'),
-          ) +
-          table(
-            ['SKU', '面料', '款式', '顏色', '規格'],
-            a.skus.map((s) => [e(s.id), e(s.fabric), e(s.style), e(s.color), e(s.size)]),
-          ) +
-          (a.fields.length
-            ? '<small>' +
-              a.fields
-                .map((f) => e(f.name + (a.mode === '淨體' || f.type ? '' : ' ' + f.base + ' ' + f.unit)))
-                .join('、') +
-              '</small>'
-            : ''),
-      )
-      .join('');
-    modal(r.name + ' · 訂單配置', parts, null, '', true);
-  }
-  function rulesTable(edit) {
-    return table(
-      ['選擇項目', '適用對象', '單品與數量', '可選規格 / 版型', '數量限制', '分組限制', ...(edit ? ['操作'] : [])],
-      order.rules.map((r) => [
-        button(r.name, () => ruleDetail(r), 'name') + '<small>' + (r.parts.length > 1 ? '組合' : '單品') + '</small>',
-        e(r.gender),
-        r.parts.map((a) => e(a.name) + ' × ' + a.qty).join('<br>'),
-        r.parts
-          .map((a) =>
-            e(a.patterns?.map((p) => p.name).join(' / ') || a.pattern || a.skus.map((s) => s.size).join(' / ')),
-          )
-          .join('<br>'),
-        r.min === r.max ? '固定 ' + r.min : r.min + ' – ' + r.max,
-        r.group ? e(r.group) + ' · ' + r.floor + ' – ' + r.limit : '—',
-        ...(edit
-          ? [
-              row(
-                button('編輯', () => ruleEditor(r)),
-                button('移除', () =>
-                  modal(
-                    '移除選擇項目',
-                    e(r.name),
-                    () => {
-                      order.rules.splice(order.rules.indexOf(r), 1);
-                      save();
-                    },
-                    '移除',
-                  ),
-                ),
-              ),
-            ]
-          : []),
-      ]),
-      '尚未配置商品，請新增單品或組合',
-    );
-  }
-  function config() {
-    const edit = writable() && order.state === '草稿';
-    return (
-      tools(
-        edit ? plus('新增單品或組合', () => ruleEditor()) : '<small>已鎖定開放時的商品與選擇規則</small>',
-        edit
-          ? secondary('複用其他訂單', () => {
-              const others = db.orders.filter((o) => o !== order && o.rules.length);
-              modal(
-                '複用商品與規則',
-                field(
-                  '來源訂單',
-                  select(
-                    'from',
-                    others.map((o) => [o.id, client(o.client).name + ' · ' + o.name]),
-                  ),
-                ) + '<small>僅複用配置，將取代草稿內現有規則。</small>',
-                (v) => {
-                  order.rules = M.clone(byId(others, v.from).rules);
-                  save();
-                },
-              );
-            })
-          : '',
-      ) +
-      rulesTable(edit) +
-      `<div class="tools"><small>組合按子項計件，淨體採集不計件。同組合計上限設為 1 可限制互斥選擇。</small></div>`
-    );
-  }
-  function ruleEditor(r) {
-    const items = catalogGoods().filter((g) => g.active);
-    const d = modal(
-      r ? '編輯選擇項目' : '新增單品或組合',
-      grid(
-        field('項目名稱', input('name', r?.name)),
-        field('適用對象', select('gender', genders, r?.gender)),
-        field('最少份數（0 為選填）', num('min', r?.min ?? 1)),
-        field('最多份數', num('max', r?.max ?? 1, 1)),
-      ) +
-        '<h3>商品及允許的 SKU</h3>' +
-        table(
-          ['商品', '每份數量', '允許規格 · 勾選即加入'],
-          items.map((g, i) => {
-            const a = r?.parts.find((p) => p.good === g.id);
-            return [
-              sub(
-                g.name,
-                g.gender + ' · ' + g.mode + (g.patterns?.length ? ' · ' + g.patterns.length + ' 個版型' : ''),
-              ),
-              num('qty' + i, a?.qty || 1, 1),
-              `<div class="stack">${g.skus
-                .map((s) => checked('sku' + i, s.id, spec(s) + ' · ' + s.id, a?.skus.some((k) => s.id === k.id)))
-                .join('')}</div>`,
-            ];
-          }),
-        ) +
-        field('任選 / 互斥組名（選填，同名共用限制）', input('group', r?.group, '')) +
-        grid(field('同組最少份數', num('floor', r?.floor ?? 0)), field('同組最多份數', num('limit', r?.limit ?? 1, 1))),
-      (v, d, data) => {
-        const parts = items.flatMap((g, i) => {
-          const skus = g.skus.filter((s) => data.getAll('sku' + i).includes(s.id));
-          if (!skus.length) return [];
-          if (!M.eligible(g.gender, v)) throw Error(g.name + ' · 請選擇相符的適用對象');
-          return [
-            M.clone({
-              good: g.id,
-              name: g.name,
-              qty: +v['qty' + i],
-              skus,
-              pattern: g.shared ? '' : g.pattern,
-              patterns: g.patterns,
-              mode: g.mode,
-              fields: g.fields,
-            }),
-          ];
-        });
-        if (!parts.length) throw Error('請至少勾選一項 SKU');
-        if (+v.min > +v.max || (v.group && +v.floor > +v.limit)) throw Error('最少份數不能大於最多份數');
-        const item = {
-          name: v.name,
-          id: r?.id || M.id('R'),
-          gender: v.gender,
-          min: +v.min,
-          max: +v.max,
-          parts,
-          group: v.group,
-          floor: +v.floor,
-          limit: +v.limit,
-        };
-        if (r) Object.assign(r, item);
-        else order.rules.push(item);
-        save();
-      },
-      '保存規則',
-      true,
-    );
-  }
-
   const matchMember = (m) =>
     matches(m.name, person(m).no, m.unit, person(m).unit) && (!filter.stage || +filter.stage === m.stage);
   const memberTitle = (m) => m.name + ' · ' + person(m).no;
   function roster(progress) {
-    const draft = order.state === '草稿',
-      edit = writable();
+    const edit = writable();
     const members = order.people.filter(matchMember);
     const heads = [
       '工號',
@@ -1081,7 +796,7 @@ window.orderAdmin = (() => {
     const actions = progress
       ? row(
           secondary('匯出進度', exportRows, 'down'),
-          edit && !draft ? button('導入進度', () => importFile(true), 'primary') : '',
+          edit ? button('導入進度', () => importFile(true), 'primary') : '',
         )
       : row(
           secondary('匯出名單', exportRows, 'down'),
@@ -1111,7 +826,7 @@ window.orderAdmin = (() => {
           const stage = tag(M.stages[m.stage], m.stage === 6 ? 'green' : m.stage ? 'blue' : '');
           const next = () => (m.stage === 0 ? choose(m) : m.stage === 2 ? measurement(m) : advance(m));
           const change =
-            edit && !draft && m.stage < 6
+            edit && m.stage < 6
               ? button(['確認服裝', '預約', '量身', '下單到工廠', '工廠交付', '確認交付'][m.stage], next)
               : '';
           const qty = button(M.count(m.lines) + ' 件', () => trace(m), 'link', '', !m.stage);
@@ -1135,8 +850,7 @@ window.orderAdmin = (() => {
                 row(
                   change,
                   m.stage ? button('明細', () => trace(m)) : '',
-                  edit && !draft && [1, 3].includes(m.stage) ? button('量身建檔', () => measurement(m)) : '',
-                  draft ? button('檔案', () => profile(p)) : '',
+                  edit && [1, 3].includes(m.stage) ? button('量身建檔', () => measurement(m)) : '',
                 ),
               ];
         },
@@ -1163,45 +877,39 @@ window.orderAdmin = (() => {
     );
   }
   function choose(m) {
-    const p = person(m),
-      rules = order.rules.filter((r) => M.eligible(r.gender, p));
+    const p = person(m);
+    const items = OrderGarments.items(order, p.gender);
+    const limits = OrderGarments.limits(order, p.gender);
     const d = modal(
       '確認服裝 · ' + memberTitle(m),
       sub(order.name, current().name + ' · ' + p.gender) +
+        limits.map((rule) => `<p>${e(rule.text)}</p>`).join('') +
         table(
-          ['選擇項目', '份數', '單品 / 每份', '規格'],
-          rules.map((r, i) => {
-            const c = m.choices[r.id];
+          ['服裝單品', '件數', '規格'],
+          items.map((g, i) => {
+            const choice = m.choices[g.id];
+            const skus = g.product.skus;
+            const fixed = g.quantity_editable === false;
+            const qty = g.default_quantity || 1;
             return [
-              sub(
-                r.name,
-                (r.min === r.max ? '固定 ' + r.min : r.min + ' – ' + r.max + ' 份') +
-                  (r.group ? ' · ' + r.group + ' 合計 ' + r.floor + ' – ' + r.limit : ''),
-              ),
+              e(g.name),
               input(
                 'q' + i,
-                c?.qty ?? (m.stage ? 0 : r.group ? r.min : r.max),
-                `type="number" required min="${r.min}" max="${r.max}" aria-label="${e(r.name)}份數" ${r.max === r.min ? 'readonly' : ''}`,
+                choice?.qty ?? (m.stage ? 0 : qty),
+                `type="number" required min="0" aria-label="${e(g.name)}件數" ${fixed ? `step="${qty}" max="${qty}"` : ''}`,
               ),
-              `<div class="stack">${r.parts.map((a) => `<div>${e(a.name)} × ${a.qty}</div>`).join('')}</div>`,
-              `<div class="stack">${r.parts
-                .map((a, j) =>
-                  select(
-                    's' + i + '_' + j,
-                    a.skus.map((s) => [s.id, spec(s)]),
-                    c?.skus[j] || a.skus[2]?.id,
-                    `aria-label="${e(a.name)}規格"`,
-                  ),
-                )
-                .join('')}</div>`,
+              select(
+                's' + i,
+                skus.map((s) => [s.id, spec(s)]),
+                choice?.skus[0] || skus[2]?.id,
+                `aria-label="${e(g.name)}規格"`,
+              ),
             ];
           }),
         ) +
-        '<strong id="piece-count"></strong><small>按子項計件。改選會保留原明細，需重新確認量身版本。</small>',
+        '<strong id="piece-count"></strong><small>不選的單品填 0。改選後需重新確認量身版本。</small>',
       (v) => {
-        const choices = Object.fromEntries(
-          rules.map((r, i) => [r.id, { qty: +v['q' + i], skus: r.parts.map((_, j) => v['s' + i + '_' + j]) }]),
-        );
+        const choices = Object.fromEntries(items.map((g, i) => [g.id, { qty: +v['q' + i], skus: [v['s' + i]] }]));
         const changed = M.select(order, m, p, choices);
         save(changed ? '已確認 ' + M.count(m.lines) + ' 件' : '選擇相同，未重複加件');
       },
@@ -1209,13 +917,11 @@ window.orderAdmin = (() => {
       true,
     );
     d.oninput = () => {
-      $('#piece-count', d).textContent =
-        '實物合計 ' +
-        rules.reduce(
-          (n, r, i) => n + Number($('[name=q' + i + ']', d).value) * M.count(r.parts.filter((p) => p.mode !== '淨體')),
-          0,
-        ) +
-        ' 件';
+      const count = items.reduce(
+        (n, g, i) => n + (g.product.mode === '淨體' ? 0 : Number($('[name=q' + i + ']', d).value)),
+        0,
+      );
+      $('#piece-count', d).textContent = '實物合計 ' + count + ' 件';
     };
     d.oninput();
   }
@@ -1237,7 +943,7 @@ window.orderAdmin = (() => {
     const edit = writable() && m.stage < 4;
     const choices = (data) =>
       Object.entries(data)
-        .map(([k, v]) => byId(order.rules, k)?.name + ' × ' + v.qty)
+        .map(([k, v]) => (byId(order.garments, k)?.name || '已移除單品') + ' × ' + v.qty)
         .join('、');
     const v = m.production?.version || byId(m.versions, m.version);
     modal(
@@ -1282,7 +988,7 @@ window.orderAdmin = (() => {
           '尺寸',
         ],
         ...lines.map(({ m, l, v }) => [
-          order.id,
+          order.number,
           m.id,
           m.person,
           person(m).no,
@@ -1493,11 +1199,19 @@ window.orderAdmin = (() => {
     };
     d.oninput = update;
   }
-  if (isOwner()) open('center');
   return {
     open,
+    syncOrders: load,
+    clients: () => db?.clients || JSON.parse(localStorage.getItem(M.key) || '{}').clients || [],
+    hasMembers: (id) => db.orders.some((o) => o.recordId === id && o.people.length),
+    roster(id) {
+      load();
+      const selected = db.orders.find((o) => o.recordId === id);
+      if (selected) detail(selected);
+    },
     refreshProducts() {
       if (view === 'goods') reset();
     },
   };
 })();
+if (isOwner()) window.orderAdmin.open('orders');

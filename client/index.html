@@ -195,41 +195,11 @@
 
           <section class="flow-page" data-flow-page="1">
             <div class="sku-summary">
-              <div><span>已選總數</span><strong id="sku-total">0 / 4</strong><button class="style-preview-button style-summary-preview" type="button" data-style-preview="full-outfit">查看樣式</button></div>
-              <p>所有 SKU 數量總和必須等於 4 件。</p>
+              <div><span>已選總數</span><strong id="sku-total">0 件</strong><button class="style-preview-button style-summary-preview" type="button" data-style-preview="full-outfit">查看樣式</button></div>
+              <p id="sku-limits"></p>
             </div>
 
-            <div class="sku-list" aria-label="SKU 選擇">
-              <label class="sku-row">
-                <input type="checkbox" name="sku" value="shirt" data-name="襯衫" data-type="上身" />
-                <span><strong>襯衫</strong><em>上身</em></span>
-                <input class="sku-qty" type="number" min="1" max="4" inputmode="numeric" placeholder="數量" disabled />
-              </label>
-
-              <label class="sku-row">
-                <input type="checkbox" name="sku" value="jacket" data-name="西裝外套" data-type="上身" />
-                <span><strong>西裝外套</strong><em>上身</em></span>
-                <input class="sku-qty" type="number" min="1" max="4" inputmode="numeric" placeholder="數量" disabled />
-              </label>
-
-              <label class="sku-row">
-                <input type="checkbox" name="sku" value="trousers" data-name="西褲" data-type="下身" />
-                <span><strong>西褲</strong><em>下身</em></span>
-                <input class="sku-qty" type="number" min="1" max="4" inputmode="numeric" placeholder="數量" disabled />
-              </label>
-
-              <label class="sku-row">
-                <input type="checkbox" name="sku" value="skirt" data-name="半裙" data-type="下身" />
-                <span><strong>半裙</strong><em>下身</em></span>
-                <input class="sku-qty" type="number" min="1" max="4" inputmode="numeric" placeholder="數量" disabled />
-              </label>
-
-              <label class="sku-row">
-                <input type="checkbox" name="sku" value="vest" data-name="馬甲" data-type="其他" />
-                <span><strong>馬甲</strong><em>其他</em></span>
-                <input class="sku-qty" type="number" min="1" max="4" inputmode="numeric" placeholder="數量" disabled />
-              </label>
-            </div>
+            <div class="sku-list" aria-label="服裝選擇"></div>
 
             <div class="button-row">
               <button class="secondary-action" type="button" data-flow-back>返回</button>
@@ -394,6 +364,7 @@
       </form>
     </dialog>
     <script src="../shared/workflow.js?v=20261008-forward-progress"></script>
-    <script src="./app.js?v=20261107-employee-orders"></script>
+    <script src="../shared/order-garments.js"></script>
+    <script src="./app.js?v=20261216-order-items"></script>
   </body>
 </html>

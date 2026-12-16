@@ -164,7 +164,8 @@
 .login-card .login-hint {
   color: var(--subtle);
 }
-.v2.view.is-active {
+.v2.view.is-active,
+#order-roster:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -902,4 +903,48 @@ dialog.v2 .error {
 .measure-rows td .flex {
   max-width: 250px;
   flex-wrap: wrap;
+}
+
+#order-list {
+  display: grid;
+  gap: 16px;
+}
+#order-list[hidden], #order-roster[hidden] {
+  display: none;
+}
+.order-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.order-tools select {
+  width: auto;
+  max-width: 100%;
+}
+#order-table .row-actions {
+  flex-wrap: wrap;
+  min-width: 190px;
+  max-width: 254px;
+}
+#order-table .row-actions button {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+#order-table .row-actions .danger {
+  color: var(--danger);
+  background: #fff2f4;
+}
+#order-table .row-actions button:hover {
+  filter: brightness(.94);
+}
+#order-table td {
+  vertical-align: top;
+  line-height: 1.7;
+}
+@media (min-width: 800px) {
+  #order-form .order-basic-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }

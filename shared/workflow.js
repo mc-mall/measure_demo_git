@@ -22,6 +22,7 @@ function seedStore() {
     orders: [{
       id: "O001",
       order_id: "ORDER001",
+      client_id: "MC",
       company_name: "澳設集團 2026 制服",
       registration_token: "REG-ORDER001-7F4A",
       garments: [

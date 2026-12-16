@@ -37,7 +37,7 @@
         </div>
         <nav class="nav">
           <span class="nav-section" data-owner-only>訂單與商品</span>
-          <button type="button" data-view="center" data-owner-only>訂單管理</button>
+          <button type="button" data-view="orders" data-permission="order_view">訂單管理</button>
           <button type="button" data-view="goods" data-owner-only>產品配置</button>
           <button type="button" data-view="patterns" data-owner-only>服裝版型</button>
           <span class="nav-section" data-owner-only>客戶與員工</span>
@@ -45,7 +45,6 @@
           <button type="button" data-view="staff" data-owner-only>員工檔案</button>
           <span class="nav-section">原有業務</span>
           <button class="is-active" type="button" data-view="dashboard" data-permission="dashboard_view">總覽</button>
-          <button type="button" data-view="orders" data-permission="order_view">舊版訂單列表</button>
           <button type="button" data-view="after-sales" data-permission="after_sales">售後管理</button>
           <button type="button" data-view="appointments" data-permission="appointment_view">預約管理</button>
           <button type="button" data-view="employees" data-permission="employee_view">顧客列表</button>
@@ -70,7 +69,6 @@
           <div class="current-user" id="current-user" hidden><strong id="current-user-name"></strong><span id="current-user-role"></span></div>
         </header>
 
-        <section class="view v2" id="view-center"></section>
         <section class="view v2" id="view-goods"></section>
         <section class="view v2" id="view-companies"></section>
         <section class="view v2" id="view-staff"></section>
@@ -97,8 +95,17 @@
         </section>
 
         <section class="view" id="view-orders">
-          <div class="panel list-toolbar"><div><h3>訂單列表</h3><p>管理訂單基本資料，以及客戶端可選的男士、女士服裝類型與數量規則。</p></div><button type="button" data-open-editor="order">新增訂單</button></div>
-          <div class="panel table-wrap"><table id="order-table"></table></div>
+          <div id="order-list">
+            <div class="panel list-toolbar">
+              <h3>訂單列表</h3>
+              <div class="order-tools">
+                <select id="order-client-filter" aria-label="篩選企業客戶"></select>
+                <button type="button" data-open-editor="order" data-owner-only>新增訂單</button>
+              </div>
+            </div>
+            <div class="panel table-wrap"><table id="order-table"></table></div>
+          </div>
+          <div class="v2" id="order-roster" hidden></div>
         </section>
 
         <section class="view" id="view-signatures">
@@ -276,7 +283,8 @@
         <section class="order-step is-active" data-order-step="1">
           <div class="dialog-form-grid order-basic-grid">
             <label><span>訂單號</span><input name="order_id" required /></label>
-            <label><span>公司名</span><input name="company_name" required /></label>
+            <label><span>企業客戶</span><select name="client_id" required></select></label>
+            <label><span>訂單名稱</span><input name="company_name" required /></label>
           </div>
           <div class="garment-section-head">
             <div><h4>服裝類型</h4><p>按性別配置員工在客戶端可看到的服裝選項。</p></div>
@@ -584,6 +592,7 @@
     <script src="./status-import.js?v=20261008-status-import"></script>
     <script src="./catalog.js?v=20261216-config"></script>
     <script src="./v2/vendor/qrcode.js"></script>
+    <script src="../shared/order-garments.js"></script>
     <script src="./v2/model.js"></script>
     <script src="./v2/admin.js"></script>
   </body>

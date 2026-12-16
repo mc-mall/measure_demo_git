@@ -234,10 +234,11 @@ function uid(prefix) {
 }
 
 function switchView(name) {
-  const targetButton = navButtons.find((button) => button.dataset.view === name);
+  const navView = (view) => view === "signatures" ? "orders" : view;
+  const targetButton = navButtons.find((button) => button.dataset.view === navView(name));
   if (!targetButton || targetButton.hidden) name = isOwner() ? "dashboard" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard");
   views.forEach((view) => view.classList.toggle("is-active", view.id === `view-${name}`));
-  navButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.view === name));
+  navButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.view === navView(name)));
   document.getElementById("view-title").textContent = navButtons.find((button) => button.dataset.view === name)?.textContent || "總覽";
   window.orderAdmin?.open(name);
 }
@@ -273,7 +274,7 @@ function renderOrderSelect() {
   const selects = [document.getElementById("employee-order-select"), document.getElementById("import-order-select"), document.getElementById("appointment-order-select")].filter(Boolean);
   const store = loadStore();
   const orders = accessibleOrders(store);
-  const options = orders.map((order) => `<option value="${order.order_id}">${order.order_id} / ${order.company_name}</option>`).join("");
+  const options = orders.map((order) => `<option value="${escapeHtml(order.order_id)}">${escapeHtml(order.order_id)} / ${escapeHtml(order.company_name)}</option>`).join("");
   selects.forEach((select) => {
     select.innerHTML = options;
   });
@@ -314,15 +315,39 @@ function renderTailors() {
   renderTable("tailor-table", ["姓名", "登入賬號", "密碼狀態", "操作"], rows);
 }
 
+function orderClientOptions(label, selected, editing = false) {
+  const options = window.orderAdmin?.clients() || [];
+  return `<option value="">${label}</option>` + options
+    .filter(c => !editing || c.active || c.id === selected)
+    .map(c => `<option value="${escapeHtml(c.id)}" ${selected === c.id ? "selected" : ""}>${escapeHtml(c.name)} · ${escapeHtml(c.id)}</option>`).join("");
+}
+
+const orderClientFilter = document.getElementById("order-client-filter");
+orderClientFilter.onchange = renderOrders;
+
 function renderOrders() {
-  const rows = loadStore().orders.map((item) => `
-    <tr>
-      <td>${escapeHtml(item.order_id)}</td><td>${escapeHtml(item.company_name)}</td>
+  const clients = new Map((window.orderAdmin?.clients() || []).map(c => [c.id, c.name]));
+  orderClientFilter.innerHTML = orderClientOptions("全部企業客戶", orderClientFilter.value);
+  const orders = loadStore().orders.filter(item => !orderClientFilter.value || item.client_id === orderClientFilter.value);
+  const rows = orders.map(item => {
+    const number = escapeHtml(item.order_id);
+    const id = escapeHtml(item.id);
+    const signatures = `<button type="button" data-open-signatures="${number}">簽字明細</button>`;
+    const actions = isOwner() ? `
+      ${clients.has(item.client_id) ? `<button type="button" data-order-roster="${id}">員工名單</button>` : ""}
+      <button type="button" data-order-progress="${number}">變更訂單進度</button>
+      ${signatures}
+      <button type="button" data-registration-qr="${number}">員工註冊二維碼</button>
+      <button type="button" data-edit-order="${id}">修改</button>
+      <button class="danger" type="button" data-delete-order="${id}">刪除</button>` : signatures;
+    return `<tr>
+      <td>${number}<br>${escapeHtml(item.company_name)}</td>
+      <td>${escapeHtml(clients.get(item.client_id) || "未關聯")}</td>
       <td>${garmentSummary(item, "男")}</td><td>${garmentSummary(item, "女")}</td><td>${quantityRuleSummary(item)}</td>
-      <td><div class="row-actions">${isOwner() ? `<button type="button" data-order-progress="${escapeHtml(item.order_id)}">變更訂單進度</button><button type="button" data-open-signatures="${escapeHtml(item.order_id)}">簽字明細</button><button type="button" data-registration-qr="${escapeHtml(item.order_id)}">員工註冊二維碼</button><button type="button" data-edit-order="${item.id}">修改</button><button class="danger" type="button" data-delete-order="${item.id}">刪除</button>` : `<button type="button" data-open-signatures="${escapeHtml(item.order_id)}">簽字明細</button>`}</div></td>
-    </tr>
-  `);
-  renderTable("order-table", ["訂單號", "公司名", "男士服裝配置", "女士服裝配置", "組合數量限制", "操作"], rows);
+      <td><div class="row-actions">${actions}</div></td>
+    </tr>`;
+  });
+  renderTable("order-table", ["訂單號 / 名稱", "企業客戶", "男士服裝配置", "女士服裝配置", "組合數量限制", "操作"], rows);
 }
 
 function openRegistrationQr(orderId) {
@@ -1575,6 +1600,7 @@ function upsert(collection, item) {
   if (index >= 0) list[index] = item;
   else list.push(item);
   saveStore(store);
+  if (collection === "orders") window.orderAdmin.syncOrders();
   renderAll();
 }
 
@@ -1582,6 +1608,7 @@ function removeItem(collection, id) {
   const store = loadStore();
   store[collection] = store[collection].filter((item) => item.id !== id);
   saveStore(store);
+  if (collection === "orders") window.orderAdmin.syncOrders();
   renderAll();
 }
 
@@ -1634,7 +1661,7 @@ function showOrderError(targetId, message) {
 
 function validateOrderTypes() {
   const form = document.getElementById("order-form");
-  if (!form.elements.order_id.reportValidity() || !form.elements.company_name.reportValidity()) return false;
+  if (!form.elements.order_id.reportValidity() || !form.elements.client_id.reportValidity() || !form.elements.company_name.reportValidity()) return false;
   syncGarmentTypeInputs();
   if (!orderEditorState.garments.length) {
     showOrderError("order-type-error", "請至少配置一個男士或女士服裝類型。");
@@ -1738,6 +1765,10 @@ function openEntityDialog(type, item = null) {
   const labels = { tailor: "裁縫師", order: "訂單", employee: "員工" };
   form.reset();
   form.elements.id.value = "";
+  if (type === "order") {
+    const selected = item ? item.client_id : window.orderAdmin.clients().find(c => c.id === orderClientFilter.value && c.active)?.id;
+    form.elements.client_id.innerHTML = orderClientOptions("請選擇企業客戶", selected, true);
+  }
   if (item) fillForm(`${type}-form`, item);
   const action = item ? (type === "order" ? "修改" : "編輯") : "新增";
   document.getElementById(`${type}-dialog-title`).textContent = `${action}${labels[type]}`;
@@ -2422,7 +2453,7 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
   document.getElementById("admin-shell").hidden = false;
   event.currentTarget.reset();
   applyAccessPolicy();
-  switchView(isOwner() ? "center" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard"));
+  switchView(isOwner() ? "orders" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard"));
   renderAll();
 });
 
@@ -2675,7 +2706,12 @@ document.getElementById("clear-signature-filters").addEventListener("click", () 
   renderSignatureDetails();
 });
 
-document.getElementById("back-to-orders").addEventListener("click", () => switchView("orders"));
+document.getElementById("back-to-orders").addEventListener("click", () => {
+  const selected = orderClientFilter.value;
+  switchView("orders");
+  orderClientFilter.value = selected;
+  renderOrders();
+});
 document.getElementById("export-signatures").addEventListener("click", exportSignatureDetails);
 
 document.getElementById("clear-employee-filters").addEventListener("click", () => {
@@ -2727,8 +2763,16 @@ function saveOrderDraft(form) {
     showOrderError("order-type-error", "訂單號已存在，請使用其他訂單號。");
     return;
   }
+  const previous = orders.find(item => item.id === data.id);
+  if (previous?.client_id && previous.client_id !== data.client_id && window.orderAdmin.hasMembers(previous.id)) {
+    setOrderStep(1);
+    showOrderError("order-type-error", "此訂單已有員工檔案，不能轉至其他企業客戶。");
+    return;
+  }
+  if (orderClientFilter.value) orderClientFilter.value = data.client_id;
   upsert("orders", {
-    ...orders.find(item => item.id === data.id),
+    ...previous,
+    client_id: data.client_id,
     id: data.id || uid("O"),
     order_id: data.order_id.trim(),
     company_name: data.company_name.trim(),
@@ -3057,6 +3101,7 @@ document.body.addEventListener("click", (event) => {
   if (button.dataset.openEditor) openEntityDialog(button.dataset.openEditor);
   if (button.dataset.editTailor) openEntityDialog("tailor", store.tailors.find((item) => item.id === button.dataset.editTailor));
   if (button.dataset.deleteTailor) removeItem("tailors", button.dataset.deleteTailor);
+  if (button.dataset.orderRoster && isOwner()) window.orderAdmin.roster(button.dataset.orderRoster);
   if (button.dataset.editOrder) openEntityDialog("order", store.orders.find((item) => item.id === button.dataset.editOrder));
   if (button.dataset.deleteOrder) removeItem("orders", button.dataset.deleteOrder);
   if (button.dataset.editEmployee) openEntityDialog("employee", store.employees.find((item) => item.id === button.dataset.editEmployee));
@@ -3161,7 +3206,7 @@ if (currentUser) {
   document.getElementById("login-view").hidden = true;
   document.getElementById("admin-shell").hidden = false;
   applyAccessPolicy();
-  switchView(isOwner() ? "center" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : "records-male"));
+  switchView(isOwner() ? "orders" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : "records-male"));
 }
 (async () => {
   try {

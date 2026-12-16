@@ -576,13 +576,13 @@ function getSkuTotal() {
 
 function updateSkuTotal() {
   const total = getSkuTotal();
-  document.getElementById("sku-total").textContent = `${total} / 4`;
+  document.getElementById("sku-total").textContent = `${total} 件`;
 }
 
 function renderSummary(target, data, includeSignature = false) {
   const skuTotal = data.selectedSkuList.reduce((sum, sku) => sum + sku.quantity, 0);
   const skuMarkup = data.selectedSkuList.length
-    ? data.selectedSkuList.map((sku) => `<div><strong>${sku.skuName}</strong><span>${sku.skuType}</span><em>${sku.quantity} 件</em></div>`).join("")
+    ? data.selectedSkuList.map((sku) => `<div><strong>${escapeClientHtml(sku.skuName)}</strong><span>${escapeClientHtml(sku.skuType)}</span><em>${sku.quantity} 件</em></div>`).join("")
     : `<div><strong>SKU</strong><span>孕婦員工不參與 SKU 選擇</span><em>0 件</em></div>`;
 
   target.innerHTML = `
@@ -621,12 +621,18 @@ function resetFlowForEmployee(employee) {
   document.querySelector(".pregnancy-field").hidden = employee.gender !== "女";
   document.querySelector(".info-measure-fields").hidden = false;
   document.getElementById("pregnant-tip").hidden = true;
-  document.querySelectorAll(".sku-row").forEach((row) => {
-    row.querySelector('input[type="checkbox"]').checked = false;
-    const qty = row.querySelector(".sku-qty");
-    qty.value = "";
-    qty.disabled = true;
-  });
+  const order = registrationOrder(employee.orderId);
+  const limits = OrderGarments.limits(order, employee.gender);
+  document.getElementById("sku-limits").textContent = limits.map(rule => rule.text).join("。") || "請按需要選擇服裝。";
+  document.querySelector(".sku-list").innerHTML = OrderGarments.items(order, employee.gender).map(item => {
+    const qty = Number(item.default_quantity) || 1;
+    const fixed = item.quantity_editable === false;
+    return `<label class="sku-row">
+      <input type="checkbox" name="sku" value="${escapeClientHtml(item.id)}" data-name="${escapeClientHtml(item.name)}" data-type="${employee.gender}士服裝" />
+      <span><strong>${escapeClientHtml(item.name)}</strong><em>${fixed ? "固定" : "預設"} ${qty} 件</em></span>
+      <input class="sku-qty" type="number" min="1" data-qty="${qty}" inputmode="numeric" placeholder="數量" ${fixed ? "readonly" : ""} disabled />
+    </label>`;
+  }).join("") || "<p>此訂單暫無適用的服裝，請聯絡管理員。</p>";
   updateSkuTotal();
   clearSignature();
   setFlowPage(0);
@@ -656,17 +662,10 @@ function validateInfo(data) {
 }
 
 function validateSku() {
-  const selected = getSelectedSkus();
-  if (!selected.length) {
-    return "請至少選擇一個 SKU。";
-  }
-  if (selected.some((sku) => !Number.isInteger(sku.quantity) || sku.quantity < 1)) {
-    return "已勾選 SKU 的數量必須為正整數。";
-  }
-  if (getSkuTotal() !== 4) {
-    return "服裝總數量必須等於 4 件。";
-  }
-  return "";
+  const order = registrationOrder(currentEmployee.orderId);
+  if (!order) return "找不到此訂單，請聯絡管理員。";
+  const quantities = new Map(getSelectedSkus().map(sku => [sku.skuId, sku.quantity]));
+  return OrderGarments.validate(order, currentEmployee.gender, quantities);
 }
 
 tabs.forEach((tab) => {
@@ -891,21 +890,20 @@ document.getElementById("save-info").addEventListener("click", () => {
   setFlowPage(1);
 });
 
-document.querySelectorAll(".sku-row").forEach((row) => {
-  const checkbox = row.querySelector('input[type="checkbox"]');
-  const qty = row.querySelector(".sku-qty");
-  checkbox.addEventListener("change", () => {
+document.querySelector(".sku-list").addEventListener("input", (event) => {
+  const checkbox = event.target;
+  if (checkbox.type === "checkbox") {
+    const qty = checkbox.closest(".sku-row").querySelector(".sku-qty");
     qty.disabled = !checkbox.checked;
-    qty.value = checkbox.checked ? "1" : "";
-    updateSkuTotal();
-  });
-  qty.addEventListener("input", updateSkuTotal);
+    qty.value = checkbox.checked ? qty.dataset.qty : "";
+  }
+  updateSkuTotal();
 });
 
 document.getElementById("save-sku").addEventListener("click", () => {
   const error = validateSku();
   if (error) {
-    showNotice(flowResult, "error", "SKU 校驗失敗", error);
+    showNotice(flowResult, "error", "請核對服裝數量", escapeClientHtml(error));
     return;
   }
   const data = getConfirmFormData();
@@ -995,8 +993,15 @@ document.getElementById("submit-signature").addEventListener("click", () => {
     return;
   }
 
+  const data = getConfirmFormData();
+  const error = !data.isPregnant && validateSku();
+  if (error) {
+    setFlowPage(1);
+    showNotice(flowResult, "error", "請核對服裝數量", escapeClientHtml(error));
+    return;
+  }
   confirmedData = {
-    ...getConfirmFormData(),
+    ...data,
     signatureImage: canvas.toDataURL("image/png"),
     signedAt: new Date().toLocaleString("zh-HK", { hour12: false }),
     confirmStatus: "confirmed",

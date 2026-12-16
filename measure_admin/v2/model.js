@@ -1,5 +1,6 @@
-// V2 demo records are intentionally separate from the three legacy clients.
+// Employee archives reference the original order and its individual garments.
 const OrderModel = (() => {
+  const garments = typeof module !== 'undefined' ? require('../../shared/order-garments.js') : OrderGarments;
   const key = 'mc-measure-orders-v2';
   const stages = ['待確認', '服裝確認', '預約量身', '完成量身', '已下單到工廠', '工廠交付，待派送', '已交付'];
   const id = (prefix) =>
@@ -60,35 +61,102 @@ const OrderModel = (() => {
     p.unit = target.unit;
     p.dept = target.dept;
   }
-  function checkConfig(db, order) {
-    if (!order.people.length) throw Error('請先加入員工');
-    if (!order.rules.length) throw Error('請先配置商品與選擇規則');
+  // Convert the former prototype's choices once, keeping existing employee and version IDs.
+  function splitSelections(order, staff) {
+    const items = [];
     for (const rule of order.rules) {
-      if (!rule.parts.length || rule.min > rule.max || rule.min < 0 || rule.max < 1)
-        throw Error(rule.name + ' · 請檢查數量限制');
-      for (const part of rule.parts) {
-        const item = db.goods.find((g) => g.id === part.good);
-        if (!item?.active || !part.skus.length || !part.skus.every((s) => item.skus.some((k) => k.id === s.id)))
-          throw Error(rule.name + ' · 請檢查商品狀態及 SKU');
-        if (item.gender !== '通用' && rule.gender !== item.gender) throw Error(item.name + ' · 請調整適用對象');
+      for (const gender of ['男', '女'].filter((g) => eligible(rule.gender, { gender: g }))) {
+        rule.parts.forEach((part, index) => {
+          let item = items.find((g) => g.gender === gender && g.product.good === part.good);
+          if (!item) {
+            item = {
+              id: id('G'),
+              gender,
+              name: part.name,
+              default_quantity: 0,
+              quantity_editable: true,
+              product: part,
+            };
+            items.push(item);
+          }
+          item.default_quantity += rule.max * part.qty;
+          for (const m of order.people) {
+            if (staff.find((p) => p.id === m.person)?.gender !== gender) continue;
+            for (const entry of [m, ...m.history]) {
+              const choice = entry.choices[rule.id];
+              if (!choice) continue;
+              const qty = (entry.choices[item.id]?.qty || 0) + choice.qty * part.qty;
+              entry.choices[item.id] = { qty, skus: [choice.skus[index]] };
+              for (const line of entry.lines.filter((l) => l.source === rule.id && l.product === part.good)) {
+                line.source = item.id;
+                line.label = item.name;
+              }
+            }
+          }
+        });
       }
+      for (const m of order.people) for (const entry of [m, ...m.history]) delete entry.choices[rule.id];
     }
-    for (const gender of new Set(order.people.map((m) => db.staff.find((p) => p.id === m.person).gender))) {
-      checkAudience(order, gender);
+    // Keep the old per-set limits for reference only. They are not piece limits.
+    order.archivedRules = order.rules;
+    delete order.rules;
+    order.garments = items;
+    order.quantity_rules = [];
+  }
+
+  // The shared order is authoritative. Only the archive keeps measurement snapshots.
+  function linkOrders(db, store, catalog) {
+    if (!store.archiveOrdersLinked) {
+      for (const o of db.orders) {
+        let number = o.number || o.id;
+        for (let n = 2; store.orders.some((row) => row.order_id === number); n++) number = o.id + '-' + n;
+        if (o.rules) splitSelections(o, db.staff);
+        o.recordId = id('O');
+        store.orders.push({
+          id: o.recordId,
+          order_id: number,
+          client_id: o.client,
+          company_name: o.name,
+          garments: o.garments.map(({ product, ...g }) => g),
+          quantity_rules: o.quantity_rules,
+        });
+      }
+      store.archiveOrdersLinked = true;
     }
+    db.orders = store.orders
+      .filter((row) => db.clients.some((c) => c.id === row.client_id))
+      .map((row) => {
+        const prior = db.orders.find((o) => o.recordId === row.id);
+        const order = prior || { id: row.id, recordId: row.id, date: today(), people: [] };
+        order.name = row.company_name;
+        order.number = row.order_id;
+        order.client = row.client_id;
+        if (order.state !== '已完成') order.state = '辦理中';
+        order.quantity_rules = row.quantity_rules || [];
+        order.garments = (row.garments || []).map((g) => {
+          const saved = order.garments?.find(
+            (a) => a.id === g.id && a.name === g.name && a.gender === g.gender,
+          )?.product;
+          if (saved && !saved.unconfigured) return { ...g, product: saved };
+          const match =
+            catalog.find((p) => p.gender === g.gender && p.name === g.name) ||
+            catalog.find((p) => p.gender === '通用' && p.name === g.name);
+          const product = match
+            ? { ...clone(match), good: match.id }
+            : {
+                good: g.id,
+                name: g.name,
+                fields: [],
+                skus: [{ id: g.id, size: '預設規格' }],
+                unconfigured: true,
+              };
+          return { ...g, product };
+        });
+        return order;
+      });
   }
   function checkAudience(order, gender) {
-    const rules = order.rules.filter((r) => eligible(r.gender, { gender }));
-    if (!rules.length) throw Error(gender + ' · 尚無適用商品');
-    for (const group of new Set(rules.map((r) => r.group).filter(Boolean))) {
-      const set = rules.filter((r) => r.group === group);
-      if (
-        set.some((r) => r.limit !== set[0].limit || r.floor !== set[0].floor) ||
-        set.reduce((n, r) => n + r.min, 0) > set[0].limit ||
-        set.reduce((n, r) => n + r.max, 0) < set[0].floor
-      )
-        throw Error(group + ' · 組內限制不一致或無法滿足');
-    }
+    if (!garments.items(order, gender).length) throw Error(gender + ' · 尚無適用服裝');
   }
   function select(order, m, p, choices) {
     if (
@@ -99,46 +167,42 @@ const OrderModel = (() => {
       p.client !== order.client
     )
       throw Error('請核對訂單、員工及辦理狀態');
+    const quantities = new Map(
+      Object.entries(choices)
+        .filter(([, c]) => c.qty !== 0)
+        .map(([k, c]) => [k, c.qty]),
+    );
+    const error = garments.validate(order, p.gender, quantities);
+    if (error) throw Error(error);
     const lines = [],
-      groups = new Map(),
       next = {};
-    for (const r of order.rules) {
-      const choice = choices[r.id] || { qty: 0, skus: [] };
-      if (!eligible(r.gender, p)) {
-        if (choice.qty) throw Error(r.name + ' · 不適用');
-        continue;
-      }
-      const qty = choice.qty;
-      if (!Number.isInteger(qty) || qty < r.min || qty > r.max)
-        throw Error(r.name + ' · 請選 ' + r.min + ' 至 ' + r.max + ' 份');
-      if (r.group) groups.set(r.group, (groups.get(r.group) || 0) + qty);
+    for (const item of garments.items(order, p.gender)) {
+      const qty = quantities.get(item.id);
       if (!qty) continue;
-      next[r.id] = clone(choice);
-      r.parts.forEach((part, i) => {
-        const sku = part.skus.find((s) => s.id === choice.skus[i]);
-        if (!sku) throw Error(r.name + ' · 請選擇' + part.name + '的規格');
-        if (part.mode !== '淨體')
-          lines.push({
-            id: id('D'),
-            member: m.id,
-            source: r.id,
-            label: r.name,
-            product: part.good,
-            name: part.name,
-            sku: clone(sku),
-            mode: part.mode,
-            qty: part.qty * qty,
-            pattern: part.pattern,
-            active: true,
-          });
-      });
+      const part = item.product;
+      const sku = part.skus.find((s) => s.id === choices[item.id].skus[0]);
+      if (!sku) throw Error(item.name + ' · 請選擇規格');
+      next[item.id] = { qty, skus: [sku.id] };
+      if (part.mode !== '淨體')
+        lines.push({
+          id: id('D'),
+          member: m.id,
+          source: item.id,
+          label: item.name,
+          product: part.good,
+          name: item.name,
+          sku: clone(sku),
+          mode: part.mode,
+          qty,
+          pattern: part.pattern,
+          active: true,
+        });
     }
-    for (const [group, n] of groups) {
-      const r = order.rules.find((r) => r.group === group && eligible(r.gender, p));
-      if (n < r.floor || n > r.limit) throw Error(group + ' · 合計須選 ' + r.floor + ' 至 ' + r.limit + ' 份');
-    }
-    if (!Object.keys(next).length) throw Error('請至少選擇一項');
-    if (JSON.stringify(next) === JSON.stringify(m.choices)) return false;
+    if (
+      Object.keys(next).length === Object.keys(m.choices).length &&
+      Object.entries(next).every(([k, v]) => m.choices[k]?.qty === v.qty && m.choices[k].skus[0] === v.skus[0])
+    )
+      return false;
     if (m.stage)
       m.history.push({ choices: m.choices, lines: m.lines.map((l) => ({ ...l, active: false })), version: m.version });
     delete m.draft;
@@ -150,10 +214,10 @@ const OrderModel = (() => {
   }
   function measurementParts(order, m) {
     const result = new Map();
-    for (const rule of order.rules.filter((r) => m.choices[r.id])) {
-      for (const part of rule.parts) {
-        if (part.fields.length || part.patterns?.length) result.set(part.good, part);
-      }
+    for (const item of order.garments) {
+      if (!m.choices[item.id]) continue;
+      const part = item.product;
+      if (part.fields.length || part.patterns?.length) result.set(part.good, part);
     }
     return [...result.values()];
   }
@@ -320,35 +384,22 @@ const OrderModel = (() => {
       fields: fs.map(([name, base], j) => ({ id: 'F' + j, name, base, unit: 'cm' })),
       skus: sizes.map((size, j) => ({ id: 'SKU-' + (i + 1) + '0' + (j + 1), color, fabric, style, size })),
     }));
-    const rule = (name, min, max, ...parts) => ({
-      id: id('R'),
-      name,
-      min,
-      max,
-      gender: '通用',
-      parts: parts.map(([i, qty]) => {
-        const g = goods[i];
-        return clone({
-          good: g.id,
-          name: g.name,
-          mode: g.mode,
-          qty,
-          skus: g.skus,
-          pattern: g.pattern,
-          fields: g.fields,
-        });
-      }),
-    });
-    const suit = rule('套餐 A', 1, 1, [0, 1], [1, 2]),
-      body = rule('淨體採集', 1, 1, [5, 1]);
-    const winter = [
-      suit,
-      rule('長袖襯衫', 1, 3, [2, 1]),
-      rule('針織毛衣', 0, 1, [3, 1]),
-      rule('固定領帶', 1, 1, [4, 1]),
-      body,
-    ];
-    const summer = [rule('薄款外套', 1, 1, [0, 1]), rule('短袖襯衫', 1, 3, [7, 1]), rule('西褲', 1, 2, [1, 1]), body];
+    const singles = (...rows) =>
+      ['男', '女'].flatMap((gender) =>
+        rows.map(([i, quantity]) => {
+          const product = goods[i];
+          return {
+            id: id('G'),
+            name: product.name,
+            gender,
+            default_quantity: quantity,
+            quantity_editable: true,
+            product: { ...clone(product), good: product.id },
+          };
+        }),
+      );
+    const winter = singles([0, 1], [1, 2], [2, 3], [3, 1], [4, 1], [5, 1]);
+    const summer = singles([0, 1], [7, 3], [1, 2], [5, 1]);
     const db = { clients, goods, staff: [], orders: [] };
     const names = [
       '陳嘉儀',
@@ -376,16 +427,16 @@ const OrderModel = (() => {
       '趙文靜',
       '莫志強',
     ];
-    for (const [id, client, name, date, rules, n, confirmed, state] of [
+    for (const [id, client, name, date, items, n, confirmed, state] of [
       ['boc_macau_aw', 0, '中銀秋冬裝制服', '2026-11-18', winter, 24, 16, '辦理中'],
       ['boc_macau', 0, '中銀夏裝制服', '2026-04-08', summer, 24, 24, '已完成'],
       ['mc_staff_26', 1, '行政人員冬季制服', '2026-11-10', winter, 16, 9, '辦理中'],
-      ['hj_spring_27', 2, '初中春季校服', '2026-12-10', [rule('校服襯衫', 2, 3, [6, 1])], 12, 0, '草稿'],
+      ['hj_spring_27', 2, '初中春季校服', '2026-12-10', singles([6, 3]), 12, 0, '草稿'],
       ['hb_front_26', 3, '前廳接待制服', '2026-10-21', winter, 10, 8, '辦理中'],
       ['mc_summer_26', 1, '集團夏季制服', '2026-03-15', summer, 15, 15, '已完成'],
     ]) {
       const c = clients[client],
-        o = { id, client: c.id, name, date, state: '辦理中', rules: clone(rules), people: [] };
+        o = { id, client: c.id, name, date, state: '辦理中', garments: clone(items), quantity_rules: [], people: [] };
       db.orders.push(o);
       for (let i = 0; i < n; i++) {
         const p = enroll(db, c, o, {
@@ -401,7 +452,9 @@ const OrderModel = (() => {
           m,
           p,
           Object.fromEntries(
-            o.rules.map((r) => [r.id, { qty: r.max, skus: r.parts.map((a) => (a.skus[2] || a.skus[0]).id) }]),
+            garments
+              .items(o, p.gender)
+              .map((g) => [g.id, { qty: g.default_quantity, skus: [(g.product.skus[2] || g.product.skus[0]).id] }]),
           ),
         );
         const stage = state === '已完成' ? 6 : (i % 6) + 1;
@@ -428,13 +481,12 @@ const OrderModel = (() => {
     clone,
     today,
     count,
-    eligible,
     members,
     classify,
     attach,
     enroll,
     transfer,
-    checkConfig,
+    linkOrders,
     checkAudience,
     select,
     fields,

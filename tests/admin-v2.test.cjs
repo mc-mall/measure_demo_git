@@ -53,7 +53,10 @@ test('A04–06: repeat, replace and reject selections without changing other ord
     ids,
   );
   const changes = M.clone(m.choices),
-    shirt = changes[o.rules[1].id];
+    shirt = changes[m.lines[2].source];
+  o.quantity_rules = [
+    { gender: p.gender, garment_ids: [m.lines[2].source, m.lines[3].source], operator: 'lte', quantity: 4 },
+  ];
   shirt.qty = 4;
   assert.throws(() => M.select(o, m, p, changes), /長袖襯衫/);
   assert.equal(M.count(m.lines), 8);
@@ -70,29 +73,94 @@ test('A04–06: repeat, replace and reject selections without changing other ord
 test('A05: catalog and order SKU snapshots remain independent', () => {
   const db = M.seed(),
     [o, s] = db.orders;
-  const part = o.rules[0].parts[0],
+  const part = o.garments[0].product,
     item = db.goods[0];
-  assert.equal(part.good, s.rules[0].parts[0].good);
+  assert.equal(part.good, s.garments[0].product.good);
   item.skus.push({ ...item.skus[0], id: 'new', fabric: 'different' });
   item.active = false;
   assert.equal(part.skus.length, 1);
   assert.equal(o.people[0].lines[0].sku.id, part.skus[0].id);
-  assert.throws(() => M.checkConfig(db, o), /商品狀態/);
+  assert.equal(part.active, true);
 });
 
-test('A06: mutually exclusive group and required specification checks', () => {
+test('A06: overlapping contract limits never bundle or duplicate single garments', () => {
   const db = M.seed(),
-    [o] = db.orders,
-    [p] = db.staff,
-    m = o.people[0];
-  const rules = o.rules.slice(1, 3);
-  for (const r of rules) Object.assign(r, { min: 0, group: '任選', floor: 1, limit: 1 });
-  M.checkConfig(db, o);
-  const choices = M.clone(m.choices);
-  assert.throws(() => M.select(o, m, p, choices), /任選/);
-  choices[rules[0].id].qty = 0;
-  choices[rules[1].id].skus = ['unknown'];
-  assert.throws(() => M.select(o, m, p, choices), /規格/);
+    p = db.staff[0];
+  const row = {
+    id: 'test',
+    order_id: 'D1',
+    client_id: p.client,
+    company_name: '制服',
+    garments: ['半裙', '上衣', '西褲'].map((name, i) => ({ id: 'g' + i, gender: '女', name, default_quantity: 1 })),
+    quantity_rules: [
+      { gender: '女', garment_ids: ['g0', 'g1'], operator: 'lte', quantity: 3 },
+      { gender: '女', garment_ids: ['g1', 'g2'], operator: 'eq', quantity: 4 },
+      { gender: '男', garment_ids: ['other'], operator: 'eq', quantity: 8 },
+    ],
+  };
+  const catalog = row.garments.map((g, i) => ({
+    ...g,
+    id: 'p' + i,
+    skus: [{ id: 's' + i }],
+    patterns: [{ id: 'a' + i, name: '版' + i }],
+    fields: [{ id: 'length', name: '長度', type: 'number', defaults: { ['a' + i]: 60 + i } }],
+  }));
+  const store = { orders: [row], archiveOrdersLinked: true };
+  M.linkOrders(db, store, catalog);
+  const o = db.orders[0];
+  M.attach(o, p);
+  const m = o.people[0];
+  const choices = (skirt, top, pants) =>
+    Object.fromEntries([skirt, top, pants].map((qty, i) => ['g' + i, { qty, skus: ['s' + i] }]));
+  assert.throws(() => M.select(o, m, p, choices(2, 2, 2)), /半裙.*上衣/);
+  assert.throws(() => M.select(o, m, p, choices(1, 2, 1)), /上衣.*西褲/);
+  assert.throws(() => M.select(o, m, p, { ...choices(1, 2, 2), g1: { qty: 2, skus: ['wrong'] } }), /規格/);
+  assert.equal(m.lines.length, 0);
+  M.select(o, m, p, choices(1, 2, 2));
+  assert.deepEqual(
+    m.lines.map((l) => [l.name, l.qty]),
+    [
+      ['半裙', 1],
+      ['上衣', 2],
+      ['西褲', 2],
+    ],
+  );
+  const selected = { p0: 'a0', p1: 'a1', p2: 'a2' };
+  const fields = M.fields(o, m, selected);
+  const vals = Object.fromEntries(fields.map((f, i) => [f.key, i]));
+  M.measure(o, m, vals, null, '師傅', '2026-12-16', selected);
+  assert.deepEqual(
+    m.lines.map((l) => l.pattern),
+    ['版0', '版1', '版2'],
+  );
+  assert.deepEqual(
+    m.versions[0].data.map((f) => f.final),
+    [60, 62, 64],
+  );
+  row.order_id = 'D2';
+  M.linkOrders(db, store, catalog);
+  assert.equal(db.orders[0].number, 'D2');
+  assert.equal(db.orders[0].people[0].versions.length, 1);
+});
+
+test('linking orders keeps existing records intact, imports once and respects deletion', () => {
+  const db = M.seed();
+  const existing = {
+    id: 'O001',
+    order_id: db.orders[0].id,
+    company_name: '舊單',
+    garments: [],
+    after_sale_products: [{ garment_id: 'g', limit: 2 }],
+  };
+  const store = { orders: [M.clone(existing)] };
+  M.linkOrders(db, store, db.goods);
+  assert.deepEqual(store.orders[0], existing);
+  assert.equal(new Set(store.orders.map((o) => o.order_id)).size, 7);
+  assert.equal(db.orders[0].people.length, 24);
+  store.orders.splice(1, 1);
+  M.linkOrders(db, store, db.goods);
+  assert.equal(store.orders.length, 6);
+  assert.equal(db.orders.length, 5);
 });
 
 test('A07–08: production snapshot, compatible fields and copy provenance', () => {
@@ -147,7 +215,7 @@ test('product configuration keeps each pattern baseline, common options and cust
     ],
   };
   const member = { person: 'E', choices: { r: { qty: 1 } }, lines: [{ product: 'shirt' }], stage: 1, versions: [] };
-  const order = { id: 'o', rules: [{ id: 'r', parts: [part] }], people: [member] };
+  const order = { id: 'o', garments: [{ id: 'r', product: part }], people: [member] };
   const fs = M.fields(order, member, { shirt: 'a' });
   assert.equal(fs[0].base, 40);
   assert.equal(fs[1].initial, '加長');
@@ -167,4 +235,38 @@ test('product configuration keeps each pattern baseline, common options and cust
   assert.equal(record('b').data[0].final, 43);
   assert.equal(first.patterns.shirt.name, '40');
   assert.equal(member.lines[0].pattern, '42');
+});
+
+test('former multi-item selections split once without replacing employee measurements', () => {
+  const db = M.seed();
+  const p = db.staff[0],
+    order = db.orders[0],
+    member = order.people[0];
+  db.orders = [order];
+  order.people = [member];
+  const parts = order.garments.slice(0, 2).map((g, i) => ({ ...g.product, qty: i + 1 }));
+  const choice = { qty: 1, skus: parts.map((part) => part.skus[0].id) };
+  const lines = member.lines.slice(0, 2).map((l) => ({ ...l, source: 'old', label: '旧组合' }));
+  order.rules = [{ id: 'old', gender: '通用', max: 1, parts }];
+  delete order.garments;
+  member.lines = lines;
+  member.choices = { old: choice };
+  member.history = [M.clone({ lines, choices: member.choices })];
+  member.versions = [{ id: 'V1' }];
+  const store = { orders: [] };
+  M.linkOrders(db, store, db.goods);
+  assert.equal(store.orders[0].garments.length, 4);
+  assert.equal(order.archivedRules[0].id, 'old');
+  assert.deepEqual(order.quantity_rules, []);
+  assert.deepEqual(
+    member.lines.map((l) => l.label),
+    ['西裝外套', '西褲'],
+  );
+  assert.deepEqual(member.history[0].choices, member.choices);
+  assert.equal(M.select(order, member, p, member.choices), false);
+  assert.deepEqual(member.versions, [{ id: 'V1' }]);
+  assert.deepEqual(
+    M.measurementParts(order, member).map((a) => a.name),
+    ['西裝外套', '西褲'],
+  );
 });
