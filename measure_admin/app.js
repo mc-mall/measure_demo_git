@@ -239,6 +239,7 @@ function switchView(name) {
   views.forEach((view) => view.classList.toggle("is-active", view.id === `view-${name}`));
   navButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.view === name));
   document.getElementById("view-title").textContent = navButtons.find((button) => button.dataset.view === name)?.textContent || "總覽";
+  window.orderAdmin?.open(name);
 }
 
 function applyAccessPolicy() {
@@ -1904,6 +1905,17 @@ async function parseXlsxRows(buffer, options = {}) {
     const properties = parser.parseFromString(decoder.decode(workbook.data), "application/xml").getElementsByTagName("workbookPr")[0];
     if (["1", "true"].includes(properties?.getAttribute("date1904"))) throw new Error("請將 Excel 1904 日期系統轉為標準 1900 日期系統，或另存 CSV 後導入。");
   }
+  // Import employee numbers as displayed when a workbook uses a fixed-width zero mask.
+  const stylesEntry = options.preserveZeroPadding && findZipEntry(entries, "xl/styles.xml");
+  const padWidths = [];
+  if (stylesEntry) {
+    const styles = parser.parseFromString(decoder.decode(stylesEntry.data), "application/xml");
+    const formats = new Map([...styles.getElementsByTagName("numFmt")].map(node => [node.getAttribute("numFmtId"), node.getAttribute("formatCode")]));
+    for (const style of styles.getElementsByTagName("cellXfs")[0]?.children || []) {
+      const format = formats.get(style.getAttribute("numFmtId")) || "";
+      padWidths.push(/^0{2,32}$/.test(format) ? format.length : 0);
+    }
+  }
   const sharedEntry = findZipEntry(entries, "xl/sharedStrings.xml");
   const sharedStrings = sharedEntry
     ? [...parser.parseFromString(decoder.decode(sharedEntry.data), "application/xml").getElementsByTagName("si")].map(readTextXml)
@@ -1920,8 +1932,11 @@ async function parseXlsxRows(buffer, options = {}) {
       let value = "";
       if (inline) value = readTextXml(inline);
       else if (valueNode) value = cell.getAttribute("t") === "s" ? sharedStrings[Number(valueNode.textContent)] || "" : valueNode.textContent || "";
+      const width = padWidths[Number(cell.getAttribute("s"))];
+      if (width && [null, "n"].includes(cell.getAttribute("t")) && /^\d+$/.test(value)) value = value.padStart(width, "0");
       values[index >= 0 ? index : values.length] = value.trim();
     });
+    if (options.preserveRowNumbers) values.rowNumber = Number(row.getAttribute("r"));
     return values;
   });
   return rows;
@@ -2406,7 +2421,8 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
   document.getElementById("login-view").hidden = true;
   document.getElementById("admin-shell").hidden = false;
   event.currentTarget.reset();
-  switchView(isOwner() ? "dashboard" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard"));
+  applyAccessPolicy();
+  switchView(isOwner() ? "center" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard"));
   renderAll();
 });
 
@@ -3144,7 +3160,8 @@ if (currentUser && !isOwner()) {
 if (currentUser) {
   document.getElementById("login-view").hidden = true;
   document.getElementById("admin-shell").hidden = false;
-  switchView(isOwner() ? "dashboard" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : "records-male"));
+  applyAccessPolicy();
+  switchView(isOwner() ? "center" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : "records-male"));
 }
 (async () => {
   try {

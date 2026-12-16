@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-HK">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>企業入口預覽 · 澳設量身</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="./theme.css" />
+  </head>
+  <body class="login-view">
+    <main class="login-card v2">
+      <div class="brand-mark">MC</div>
+      <h1>企業入口預覽</h1>
+      <small>僅用於核對本機演示資料，未接入身份驗證服務。</small>
+      <form class="stack" hidden>
+        <label>員工編號<input name="no" autocomplete="off" required /></label>
+        <label>姓名<input name="employee" autocomplete="off" required /></label>
+        <button class="primary">查看我的訂單</button>
+      </form>
+      <section aria-live="polite" class="stack"></section>
+    </main>
+    <script src="model.js"></script>
+    <script>
+      const clientId = new URLSearchParams(location.search).get('client');
+      const form = document.querySelector('form'),
+        result = document.querySelector('section');
+      function read() {
+        const db = JSON.parse(localStorage.getItem(OrderModel.key) || 'null');
+        return { db, client: db?.clients.find((c) => c.id === clientId && c.active) };
+      }
+      const { client } = read();
+      if (client) {
+        document.querySelector('h1').textContent = client.name;
+        form.hidden = false;
+      } else result.textContent = '此瀏覽器未有該企業的可用資料。請從本機管理後台預覽。';
+      form.oninput = () => result.replaceChildren();
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        result.replaceChildren();
+        const { db, client } = read(),
+          v = new FormData(form);
+        const person =
+          client &&
+          db.staff.find(
+            (p) => p.client === client.id && p.no === v.get('no').trim() && p.name === v.get('employee').trim(),
+          );
+        const links = person
+          ? OrderModel.members(db, person).filter(({ order }) => order.client === client.id && order.state !== '草稿')
+          : [];
+        if (!links.length) result.textContent = '沒有符合資料的可用訂單';
+        for (const { order, member } of links) {
+          const card = document.createElement('details'),
+            head = document.createElement('summary'),
+            desc = document.createElement('p');
+          head.textContent = order.name + ' · ' + order.date;
+          desc.textContent = [
+            OrderModel.stages[member.stage],
+            member.appointment?.replace('T', ' '),
+            ...member.lines.map((l) => l.name + ' ' + l.sku.size + ' × ' + l.qty),
+          ]
+            .filter(Boolean)
+            .join(' / ');
+          card.append(head, desc);
+          result.append(card);
+        }
+      };
+    </script>
+  </body>
+</html>
