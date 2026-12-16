@@ -468,16 +468,8 @@ window.orderAdmin = (() => {
     modal(
       item.active ? '確認停用' : '確認啟用',
       `<p>${e(item.name)}</p>` +
-        (item.active
-          ? item.org
-            ? '停用後將暫停辦理此客戶的訂單，歷史資料仍可查閱。'
-            : '停用後不能在新訂單選用，已有訂單及明細保留原規格。'
-          : ''),
+        (item.active ? '停用後將暫停辦理此客戶的訂單，歷史資料仍可查閱。' : ''),
       () => {
-        if (!item.org)
-          return updateProduct(item, (target) => {
-            target.active = !item.active;
-          });
         item.active = !item.active;
         save();
       },
@@ -833,20 +825,19 @@ window.orderAdmin = (() => {
   }
 
   const genders = ['通用', '男', '女'];
-  const spec = (s) => [s.size, s.color, s.fabric, s.style].join(' · ');
+  const spec = (s) => [s.size, s.color, s.fabric, s.style].filter(Boolean).join(' · ');
   // Configured products are owned by the original catalog. Do not duplicate their
   // editable schemas in V2 storage. Existing simple products stay local until edited.
   function catalogGoods() {
-    const products = (loadStore().products || []).map((p) => ({
-      ...p,
-      shared: true,
-      active: p.active !== false,
-      category: p.category || '',
-      use: p.use || '企業制服',
-      mode: p.mode || '定製',
-      pattern: p.patterns.map((x) => x.name).join(' / '),
-      skus: (p.skus || []).filter((s) => Boolean(s.recordOnly) === (p.mode === '淨體')),
-    }));
+    const products = (loadStore().products || []).map((p) => {
+      const recordOnly = p.mode === '淨體';
+      const skus = (p.skus || []).filter((s) => Boolean(s.recordOnly) === recordOnly);
+      // Orders need a stable reference even for products without separately defined specifications.
+      if (!skus.length) {
+        skus.push({ id: 'SKU-' + p.id, size: recordOnly ? '僅記錄' : '預設規格', recordOnly });
+      }
+      return { ...p, shared: true, active: p.active !== false, mode: p.mode || '定製', skus };
+    });
     return [...products.reverse(), ...db.goods.filter((g) => !products.some((p) => p.id === g.id))];
   }
   function editProduct(g) {
@@ -872,125 +863,23 @@ window.orderAdmin = (() => {
       skus: g.skus.map((s) => ({ ...s, recordOnly: g.mode === '淨體' })),
     });
   }
-  function updateProduct(g, mutate) {
-    if (!g.shared) {
-      mutate(g);
-      save();
-      return;
-    }
-    const store = loadStore(),
-      product = byId(store.products, g.id);
-    if (!product) throw Error('產品已更新，請重新載入');
-    product.skus ||= [];
-    mutate(product);
-    saveStore(store);
-    all('dialog.v2').forEach((d) => d.close());
-    render();
-    showToast('配置已更新，已保存的訂單明細維持不變');
-  }
   function goodsPage() {
     const goods = catalogGoods().filter(
-      (g) =>
-        matches(g.name, g.id, g.category, g.garmentName, ...g.skus.map((s) => s.id + ' ' + spec(s))) &&
-        (!filter.gender || g.gender === filter.gender) &&
-        (!filter.use || g.use === filter.use) &&
-        (!filter.mode || g.mode === filter.mode),
+      (g) => matches(g.name, g.id, g.garmentName) && (!filter.gender || g.gender === filter.gender),
     );
     return (
-      title(
-        '產品配置',
-        plus('創建產品', () => editProduct()),
-        '按性別配置師傅量身時使用的版型和字段，實物規格在 SKU 中維護。',
-      ) +
+      title('產品配置', plus('創建產品', () => editProduct()), '按性別配置師傅量身時使用的版型和字段。') +
       box(
-        tools(
-          search('搜尋產品、版型來源或 SKU'),
-          dropdown('gender', '全部性別', genders),
-          dropdown('use', '全部用途', ['企業制服', '校服']),
-          dropdown('mode', '全部方式', ['定製', '標準尺碼', '直接配發', '淨體']),
-          button('重設', reset, 'quiet'),
-        ) +
-          list(
-            ['產品名稱 / ID', '歸屬性別', '服裝來源', '適用版型', '量體字段', '處理方式', '狀態', '操作'],
-            goods,
-            (g) => [
-              sub(g.name, g.id),
-              e(g.gender),
-              e(g.garmentName || (g.shared ? '自主配置' : '原有商品')),
-              g.patterns?.length ? button(g.patterns.length + ' 個', () => skuPage(g)) : e(g.pattern || '—'),
-              g.fields.length + ' 項',
-              sub(g.mode, g.use),
-              state(g.active ? '啟用' : '已停用'),
-              row(
-                button('編輯', () => editProduct(g)),
-                button('查看 SKU', () => skuPage(g)),
-                button(g.active ? '停用' : '啟用', () => toggle(g)),
-              ),
-            ],
-          ),
+        tools(search('搜尋產品名稱、ID 或服裝來源'), dropdown('gender', '全部性別', genders), button('重設', reset, 'quiet')) +
+          list(['產品名稱 / ID', '歸屬性別', '服裝來源', '適用版型', '量體字段', '操作'], goods, (g) => [
+            sub(g.name, g.id),
+            e(g.gender),
+            e(g.garmentName || (g.shared ? '自主配置' : '原有商品')),
+            g.patterns?.length ? g.patterns.length + ' 個' : e(g.pattern || '—'),
+            g.fields.length + ' 項',
+            button('編輯', () => editProduct(g)),
+          ]),
       )
-    );
-  }
-  const skuFields = () =>
-    grid(
-      ...['面料', '款式', '顏色', '標準規格 / 尺碼'].map((x, i) =>
-        field(x, input(['fabric', 'style', 'color', 'size'][i])),
-      ),
-    );
-  const skuFrom = ({ fabric, style, color, size }) => ({ id: M.id('SKU'), fabric, style, color, size });
-  function skuPage(g) {
-    const orders = db.orders.filter((o) => o.rules.some((r) => r.parts.some((p) => p.good === g.id)));
-    modal(
-      g.name + ' · ' + g.id,
-      bar(
-        sub(g.mode, g.pattern || g.use),
-        g.active && g.mode !== '淨體'
-          ? plus('新增 SKU', () =>
-              modal('新增 SKU · ' + g.name, skuFields(), (v) => {
-                const s = skuFrom(v);
-                if (g.skus.some((k) => spec(k) === spec(s))) throw Error('已有相同規格，請直接複用');
-                updateProduct(g, (product) => product.skus.push(s));
-                skuPage(byId(catalogGoods(), g.id));
-              }),
-            )
-          : '',
-      ) +
-        table(
-          ['SKU 編號', '面料', '款式', '顏色', '規格'],
-          g.skus.map((s) => [e(s.id), e(s.fabric), e(s.style), e(s.color), e(s.size)]),
-          '尚未新增 SKU。產品配置已保存，加入實物訂單前請先新增規格。',
-        ) +
-        (g.fields.length
-          ? table(
-              ['量身欄位', '類型', '版型基準 / 選項'],
-              g.fields.map((f) => [
-                e(f.name),
-                { text: '文本', number: '數字', select: '單選', multiselect: '多選' }[f.type] || '數字',
-                e(
-                  g.shared
-                    ? ['select', 'multiselect'].includes(f.type)
-                      ? f.options
-                      : g.patterns.map((p) => p.name + ' · ' + (f.defaults[p.id] ?? '—')).join(' / ') || '直接錄入'
-                    : g.mode === '淨體'
-                      ? '—'
-                      : f.base + ' ' + f.unit,
-                ),
-              ]),
-            )
-          : '') +
-        '<h3>引用訂單</h3>' +
-        row(
-          ...orders.map((o) =>
-            button(o.name, () => {
-              all('dialog.v2').forEach((d) => d.close());
-              goOrder(o.id);
-            }),
-          ),
-          orders.length ? '' : '尚無引用',
-        ),
-      null,
-      '',
-      true,
     );
   }
   function ruleDetail(r) {
@@ -1102,20 +991,9 @@ window.orderAdmin = (() => {
                 g.gender + ' · ' + g.mode + (g.patterns?.length ? ' · ' + g.patterns.length + ' 個版型' : ''),
               ),
               num('qty' + i, a?.qty || 1, 1),
-              `<div class="stack">${
-                !g.skus.length
-                  ? '請先在產品配置新增 SKU'
-                  : g.skus
-                      .map((s) =>
-                        checked(
-                          'sku' + i,
-                          s.id,
-                          spec(s) + ' · ' + s.id,
-                          a?.skus.some((k) => s.id === k.id),
-                        ),
-                      )
-                      .join('')
-              }</div>`,
+              `<div class="stack">${g.skus
+                .map((s) => checked('sku' + i, s.id, spec(s) + ' · ' + s.id, a?.skus.some((k) => s.id === k.id)))
+                .join('')}</div>`,
             ];
           }),
         ) +
@@ -1434,7 +1312,7 @@ window.orderAdmin = (() => {
         sub(m.name, person(m).no),
         sub(l.name, l.sku.id),
         e(l.label),
-        sub(l.sku.size, l.sku.color + ' · ' + l.sku.fabric),
+        sub(l.sku.size, [l.sku.color, l.sku.fabric].filter(Boolean).join(' · ')),
         l.qty,
         v ? button('V' + v.no + (m.production ? ' · 生產' : ''), () => viewVersion(v)) : '—',
         button('追溯', () => trace(m)),

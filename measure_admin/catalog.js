@@ -36,9 +36,6 @@
     draft = initial ? copy(initial) : id ? copy(items.find(v => v.id === id)) : { id: uid(type === 'pattern' ? 'GT' : 'P'), name: '', gender: '男', garmentId: '', garmentName: '', patterns: [], fields: [] };
     originalSource=null;
     if(type==='product'){
-      draft.use ||= '企業制服';
-      draft.mode ||= '定製';
-      draft.category ||= '';
       draft.fields.forEach((f,i)=>{draft.fields[i]={...field(),...f}});
       if(draft.garmentId&&!sources().some(g=>g.id===draft.garmentId)){
         originalSource={id:draft.garmentId,name:(draft.garmentName||draft.name)+' · 已存版型',patterns:copy(draft.patterns),
@@ -52,14 +49,10 @@
     edit(initial){ if(isOwner())open('product',null,initial); }
   };
   function basics(){
-    const select=(key,values)=>`<select data-key="${key}">${values.map(v=>`<option ${draft[key]===v?'selected':''}>${v}</option>`).join('')}</select>`;
     return `<div class="product-basics">
       ${label('產品名稱 *',input('name',draft.name,'text','required maxlength="128" placeholder="例如：長袖襯衫"'))}
       ${label('產品 ID',`<input value="${esc(draft.id)}" readonly>`)}
       <fieldset class="product-gender"><legend>歸屬性別 *</legend>${['男','女'].map(v=>`<label><input type="radio" data-key="gender" name="gender" required value="${v}" ${draft.gender===v?'checked':''}><span>${v}士</span></label>`).join('')}</fieldset>
-      ${label('處理方式', select('mode',['定製','標準尺碼','直接配發','淨體']))}
-      ${label('產品用途',select('use',['企業制服','校服']))}
-      ${label('分類',input('category',draft.category,'text','placeholder="選填"'))}
     </div>`;
   }
   function error(message) { const el = dialog.querySelector('.catalog-error'); el.textContent = message; el.hidden = false; el.scrollIntoView({ block: 'nearest' }); }
@@ -191,11 +184,6 @@
       if(s[key].some(v=>v.id!==draft.id && v.name===draft.name && (kind==='pattern'||v.gender===draft.gender))) throw new Error('同名配置已存在，請修改名稱或編輯已有配置。');
       draft.fields.forEach(f=>{ if(isChoice(f)) { f.scope='common'; f.options=choiceOptions(f).join(','); f.defaults={}; f.body=''; f.min=''; f.max=''; } else f.scope=draft.patterns.length?'pattern':'direct'; });
       draft.fields.sort((a,b)=>Number(a.sort)-Number(b.sort)); draft.updatedAt=nowText();
-      if(kind==='product'){
-        draft.active ??= true;
-        draft.skus ||= [];
-        if(draft.mode==='淨體'&&!draft.skus.some(s=>s.recordOnly))draft.skus.push({id:uid('SKU'),fabric:'—',color:'—',style:'—',size:'僅記錄',recordOnly:true});
-      }
       const i=s[key].findIndex(v=>v.id===draft.id); if(i<0)s[key].push(copy(draft)); else s[key][i]=copy(draft);
       saveStore(s); dialog.close(); renderLists(); if(kind==='product')window.orderAdmin?.refreshProducts(); showToast('配置已保存。');
     } catch(err) { error(err.message); }
