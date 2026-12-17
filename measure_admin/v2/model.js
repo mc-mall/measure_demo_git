@@ -15,6 +15,103 @@ const OrderModel = (() => {
   const eligible = (gender, p) => gender === '通用' || gender === p.gender;
   const members = (db, p) =>
     db.orders.flatMap((order) => order.people.filter((m) => m.person === p.id).map((member) => ({ order, member })));
+  // An editable customer code is distinct from the key used by orders, staff and entry links.
+  const clientSamples = {
+    BOC: ['企業', '中國銀行', '澳門', 'BOC_macau'],
+    MC: ['企業', '澳設集團', '澳門', 'MC'],
+    HJ: ['學校', '濠江中學', '澳門', 'HJ'],
+    HB: ['企業', '海灣酒店', '香港', 'HB'],
+  };
+  const sameCategory = (a, b) => a.category === b.category && a.subcategory === b.subcategory;
+  function prepareClients(db) {
+    db.clientCategories ??= [{ category: '學校', subcategory: '教業中學' }];
+    for (const c of db.clients) {
+      const [category, subcategory, region, code] = Object.hasOwn(clientSamples, c.id) ? clientSamples[c.id] : [];
+      c.code ??=
+        code &&
+        !db.clients.some((other) => other !== c && (other.code || other.id).toLowerCase() === code.toLowerCase())
+          ? code
+          : c.id;
+      c.category ??= category || '';
+      c.subcategory ??= subcategory || '';
+      c.region ??= region || '';
+      c.remark ??= '';
+      if (c.category && c.subcategory && !db.clientCategories.some((pair) => sameCategory(pair, c)))
+        db.clientCategories.push({ category: c.category, subcategory: c.subcategory });
+    }
+  }
+
+  // Form row origins refer to the saved list, so a rename never depends on the new text.
+  function editCategories(db, rows) {
+    const pairs = rows.map(({ category, subcategory }) => ({
+      category: category.trim(),
+      subcategory: subcategory.trim(),
+    }));
+    for (const [i, pair] of pairs.entries()) {
+      if (!pair.category || !pair.subcategory) throw Error('請填齊兩級分類');
+      if (pairs.findIndex((other) => sameCategory(pair, other)) !== i)
+        throw Error('客戶分類重複，請檢查第 ' + (i + 1) + ' 行');
+    }
+    const changes = [];
+    for (const c of db.clients) {
+      const origin = db.clientCategories.findIndex((pair) => sameCategory(pair, c));
+      if (origin < 0) continue;
+      const index = rows.findIndex((row) => row.origin === origin);
+      if (index < 0) throw Error(c.name + ' 仍在使用此分類，請先更改客戶分類');
+      changes.push([c, pairs[index]]);
+    }
+    for (const [c, pair] of changes) Object.assign(c, pair);
+    db.clientCategories = pairs;
+  }
+
+  function orgRows(rows) {
+    const items = [];
+    for (const [index, row] of rows.entries()) {
+      const cells = Array.from(row || [], (v) => String(v ?? '').trim());
+      if (!cells.some(Boolean)) continue;
+      const [unit, dept, ...extra] = cells;
+      if (!items.length && ['單位', '单位'].includes(unit) && ['部門', '部门'].includes(dept)) continue;
+      if (!unit || !dept || extra.some(Boolean)) throw Error(`第 ${index + 1} 行請提供單位和部門兩欄`);
+      items.push({ unit, dept });
+    }
+    if (!items.length) throw Error('請貼上單位及部門或選擇檔案');
+    return items;
+  }
+
+  function editClient(db, current, values, rows) {
+    const profile = {};
+    for (const key of ['name', 'code', 'region', 'category', 'subcategory', 'remark'])
+      profile[key] = (values[key] || '').trim();
+    if (!profile.name || !profile.code || !profile.region || !profile.category || !profile.subcategory)
+      throw Error('請填齊客戶名稱、代號、所在地區及兩級分類');
+    if (db.clients.some((c) => c !== current && c.code.toLowerCase() === profile.code.toLowerCase()))
+      throw Error('客戶代號已存在，請使用其他代號');
+    const org = rows.map(({ unit, dept }) => ({ unit: unit.trim(), dept: dept.trim() }));
+    const seen = new Set();
+    for (const [i, g] of org.entries()) {
+      if (!g.unit || !g.dept) throw Error(`第 ${i + 1} 行請填齊單位及部門`);
+      const key = JSON.stringify(g);
+      if (seen.has(key)) throw Error(`第 ${i + 1} 行重複了「${g.unit} / ${g.dept}」`);
+      seen.add(key);
+    }
+    const changes = [];
+    if (current) {
+      for (const p of db.staff.filter((p) => p.client === current.id)) {
+        const origin = current.org.findIndex((g) => g.unit === p.unit && g.dept === p.dept);
+        const i = rows.findIndex((r) => r.origin === origin);
+        if (origin < 0 || i < 0) throw Error(`「${p.unit} / ${p.dept}」仍有員工，請先調動員工再移除`);
+        changes.push([p, org[i]]);
+      }
+    }
+    // Validate all rows before changing the current directory. Order snapshots stay untouched.
+    for (const [p, g] of changes) Object.assign(p, g);
+    const record = current || { id: id('CLIENT'), active: true };
+    Object.assign(record, profile, { org });
+    if (!current) db.clients.unshift(record);
+    if (!db.clientCategories.some((pair) => sameCategory(pair, record)))
+      db.clientCategories.push({ category: record.category, subcategory: record.subcategory });
+    return record;
+  }
   const inOrg = (client, v) => client.org.some((r) => r.unit === v.unit && r.dept === v.dept);
   function classify(db, client, order, input, batch = [input]) {
     const old = db.staff.find((p) => p.client === client.id && p.no === input.no);
@@ -472,9 +569,14 @@ const OrderModel = (() => {
       }
       o.state = state;
     }
+    prepareClients(db);
     return db;
   }
   return {
+    prepareClients,
+    editCategories,
+    editClient,
+    orgRows,
     key,
     stages,
     id,

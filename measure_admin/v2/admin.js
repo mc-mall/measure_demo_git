@@ -61,6 +61,7 @@ window.orderAdmin = (() => {
   function load() {
     raw = localStorage.getItem(M.key);
     db = raw ? JSON.parse(raw) : M.seed();
+    if (raw) M.prepareClients(db);
     const store = loadStore();
     const firstLink = !store.archiveOrdersLinked;
     M.linkOrders(db, store, catalogGoods());
@@ -233,7 +234,7 @@ window.orderAdmin = (() => {
     `<div class="search">${icon('search')}${input('q', filter.q, `type="search" aria-label="${hint}" placeholder="${hint}" data-filter`)}</div>`;
   const dropdown = (name, label, list) =>
     select(name, [['', label], ...list], filter[name], `aria-label="${label}" data-filter`);
-  const clients = () => db.clients.map((c) => [c.id, c.name + ' · ' + c.id]);
+  const clients = () => db.clients.map((c) => [c.id, c.name + ' · ' + c.code]);
   const tools = (...items) => `<div class="tools">${items.join('')}</div>`;
   function list(heads, items, format, empty) {
     const size = 10,
@@ -257,6 +258,7 @@ window.orderAdmin = (() => {
       el.oninput = () => {
         const pos = el.selectionStart;
         filter[el.name] = el.value;
+        if (el.name === 'category') delete filter.subcategory;
         page = 1;
         render();
         const next = $('[name="' + el.name + '"]', root);
@@ -295,20 +297,48 @@ window.orderAdmin = (() => {
     detail(byId(db.orders, id));
   }
 
+  const uniqueValues = (values) => [...new Set(values.filter(Boolean))];
+  const regions = () => uniqueValues(['澳門', '香港', '內地', '台灣', ...db.clients.map((c) => c.region)]);
+  const categories = () => uniqueValues(db.clientCategories.map((pair) => pair.category));
+  const subcategories = (category) =>
+    uniqueValues(
+      db.clientCategories.filter((pair) => !category || pair.category === category).map((pair) => pair.subcategory),
+    );
+
   function companies() {
+    const clients = db.clients.filter(
+      (c) =>
+        (!filter.category || c.category === filter.category) &&
+        (!filter.subcategory || c.subcategory === filter.subcategory) &&
+        (!filter.region || c.region === filter.region) &&
+        matches(c.name, c.code, c.category, c.subcategory, c.region, c.remark, ...c.org.map(orgText)),
+    );
     return (
       title(
         '企業客戶',
-        plus('新增客戶', () => companyEditor()),
+        row(
+          secondary('分類管理', categoryEditor),
+          plus('新增客戶', () => companyEditor()),
+        ),
       ) +
       box(
-        tools(search('搜尋客戶名稱或編號')) +
+        tools(
+          search('搜尋名稱、代號、單位或部門'),
+          dropdown('category', '全部一級分類', categories()),
+          dropdown('subcategory', '全部二級分類', subcategories(filter.category)),
+          dropdown('region', '全部地區', regions()),
+          button('重設', reset, 'quiet'),
+        ) +
           list(
-            ['企業客戶 / 編號', '單位', '員工', '訂單', '狀態', '操作'],
-            db.clients.filter((c) => matches(c.name, c.id)),
+            ['客戶名稱 / 代號', '客戶分類', '所在地區', '單位 / 部門', '員工', '訂單', '備註', '狀態', '操作'],
+            clients,
             (c) => [
-              sub(c.name, c.id),
-              new Set(c.org.map((g) => g.unit)).size,
+              button(c.name, () => companyEditor(c), 'name') + `<small>${e(c.code)}</small>`,
+              c.category
+                ? `<span class="category-path">${e(c.category)} <span> / </span> ${e(c.subcategory)}</span>`
+                : '未分類',
+              e(c.region || '—'),
+              button(`${new Set(c.org.map((g) => g.unit)).size} / ${c.org.length}`, () => companyEditor(c, true)),
               button(db.staff.filter((p) => p.client === c.id).length + ' 人', () => {
                 switchView('staff');
                 filter.client = c.id;
@@ -319,10 +349,11 @@ window.orderAdmin = (() => {
                 orderClientFilter.value = c.id;
                 renderOrders();
               }),
+              `<span class="client-remark" title="${e(c.remark)}">${e(c.remark || '—')}</span>`,
               state(c.active ? '啟用' : '已停用'),
               row(
+                button('編輯', () => companyEditor(c)),
                 button('企業入口', () => qr(c)),
-                button('組織及資料', () => companyEditor(c)),
                 button(c.active ? '停用' : '啟用', () => toggle(c)),
               ),
             ],
@@ -341,37 +372,239 @@ window.orderAdmin = (() => {
       '確認',
     );
   }
-  function companyEditor(c) {
-    const line = (v = {}) =>
-      row(
-        input('unit', v.unit, 'required aria-label="單位" placeholder="單位"'),
-        input('dept', v.dept, 'required aria-label="部門" placeholder="部門"'),
-        button('移除', (b) => b.parentElement.remove()),
+  const suggestions = (name, values) => `<datalist id="${name}">${options(values)}</datalist>`;
+  function categoryEditor() {
+    function child(pair = {}, origin = -1) {
+      const used = db.clients.filter((c) => c.category === pair.category && c.subcategory === pair.subcategory).length;
+      const remove = used
+        ? `<small>${used} 家</small>`
+        : button('移除', (b) => {
+            const group = b.closest('tr');
+            b.closest('[data-origin]').remove();
+            if (!$('[data-origin]', group)) group.remove();
+          });
+      return `<div class="flex" data-origin="${origin}">
+        ${input('subcategory', pair.subcategory, 'required aria-label="二級分類" placeholder="例如：中國銀行"')}
+        ${remove}
+      </div>`;
+    }
+    function parent(name) {
+      const add = button(
+        '新增二級分類',
+        (b) => {
+          const children = $('.stack', b.closest('tr'));
+          children.insertAdjacentHTML('beforeend', child());
+          bind(children);
+          $('div:last-child input', children).focus();
+        },
+        'link',
+        'plus',
       );
+      const children = db.clientCategories.map((pair, i) => (pair.category === name ? child(pair, i) : '')).join('');
+      return `<tr>
+        <td>${input('category', name, 'required aria-label="一級分類" placeholder="例如：企業"')}</td>
+        <td><div class="stack">${children || child()}</div>${add}</td>
+      </tr>`;
+    }
     const d = modal(
-      c ? '組織及資料' : '新增客戶',
-      grid(field('客戶編號', c ? e(c.id) : input('id')), field('企業名稱', input('name', c?.name))) +
-        bar(
-          '<h3>單位與部門</h3>',
-          secondary('新增一行', () => {
-            $('#org', d).insertAdjacentHTML('beforeend', line());
-            bind(d);
-          }),
-        ) +
-        `<div class="stack" id="org">${(c?.org || [{}]).map(line).join('')}</div>`,
-      (v, d, data) => {
-        if (!c && client(v.id)) throw Error('客戶編號已存在');
-        const org = data.getAll('unit').map((unit, i) => ({ unit: unit.trim(), dept: data.getAll('dept')[i].trim() }));
-        if (!org.length || new Set(org.map((x) => JSON.stringify(x))).size !== org.length)
-          throw Error('組織不可為空或重複');
-        if (c && db.staff.some((p) => p.client === c.id && !org.some((g) => g.unit === p.unit && g.dept === p.dept)))
-          throw Error('此組織仍有在職員工，請先確認調動');
-        if (c) Object.assign(c, { name: v.name, org });
-        else db.clients.unshift({ id: v.id, name: v.name, org, active: true });
-        save();
+      '分類管理',
+      bar(
+        '<small>更名會同步更新使用該分類的客戶。</small>',
+        secondary(
+          '新增一級分類',
+          () => {
+            const body = $('tbody', d);
+            body.insertAdjacentHTML('beforeend', parent(''));
+            bind(body);
+            $('tr:last-child input', body).focus();
+          },
+          'plus',
+        ),
+      ) +
+        `<table><thead><tr><th>一級分類</th><th>二級分類</th></tr></thead>
+        <tbody>${categories().map(parent).join('')}</tbody></table>`,
+      () => {
+        const rows = all('tbody tr', d).flatMap((group) => {
+          const category = $('[name=category]', group).value.trim();
+          return all('[data-origin]', group).map((line) => ({
+            origin: +line.dataset.origin,
+            category,
+            subcategory: $('input', line).value,
+          }));
+        });
+        M.editCategories(db, rows);
+        delete filter.category;
+        delete filter.subcategory;
+        save('已更新客戶分類');
       },
+      '保存分類',
+    );
+    d.classList.add('category-editor');
+  }
+
+  function companyEditor(c, focusOrg = false) {
+    const directory = c?.org || [];
+    const companyPeople = c ? db.staff.filter((p) => p.client === c.id) : [];
+    const line = (v = {}, origin = -1) => {
+      const count = companyPeople.filter((p) => p.unit === v.unit && p.dept === v.dept).length;
+      return `<tr data-origin="${origin}">
+        <td><input type="checkbox" aria-label="選取單位及部門"></td>
+        <td>${input('unit', v.unit, 'required aria-label="單位" placeholder="單位名稱"')}</td>
+        <td>${input('dept', v.dept, 'required aria-label="部門" placeholder="部門名稱"')}</td>
+        <td>${count} 人</td>
+        <td>${
+          count
+            ? '<span title="請先調動員工再移除">—</span>'
+            : button('移除', (b) => {
+                b.closest('tr').remove();
+                refresh();
+              })
+        }</td>
+      </tr>`;
+    };
+    const entries = () => all('#org tbody tr', d);
+    const selection = () => entries().filter((tr) => $('input[type=checkbox]', tr).checked);
+    function refresh() {
+      const n = entries().length,
+        selected = selection().length;
+      const check = $('#org-all', d);
+      check.checked = n > 0 && n === selected;
+      check.indeterminate = selected > 0 && selected < n;
+      check.disabled = !n;
+      $('#org-total', d).textContent = selected ? `已選 ${selected} / ${n} 項` : `共 ${n} 項`;
+      $('#org-edit button', d).disabled = !selected;
+      $('#org-empty', d).hidden = n > 0;
+    }
+    function append(items) {
+      const body = $('#org tbody', d);
+      const start = body.rows.length;
+      body.insertAdjacentHTML('beforeend', items.map((item) => line(item)).join(''));
+      bind(body);
+      refresh();
+      $('[name=unit]', body.rows[start]).focus();
+    }
+    const d = modal(
+      c ? '編輯企業檔案' : '新增客戶',
+      '<h3>基本資料</h3>' +
+        `<div class="client-fields">
+        ${field('客戶名稱', input('name', c?.name, 'required placeholder="例如：中國銀行澳門分行"'))}
+        ${field('客戶代號', input('code', c?.code, 'required placeholder="例如：BOC_macau"'))}
+        ${field('所在地區', input('region', c?.region, 'required list="client-regions" placeholder="選擇或輸入地區"'))}
+        ${field('一級分類', input('category', c?.category, 'required list="client-parents" placeholder="選擇或輸入，如企業"'))}
+        ${field('二級分類', input('subcategory', c?.subcategory, 'required list="client-children" placeholder="選擇或輸入，如中國銀行"'))}
+        ${field('備註（選填）', `<textarea name="remark" rows="1" placeholder="填寫備註">${e(c?.remark)}</textarea>`)}
+      </div>` +
+        suggestions('client-regions', regions()) +
+        suggestions('client-parents', categories()) +
+        suggestions('client-children', subcategories(c?.category)) +
+        '<div class="org-panel">' +
+        bar(
+          row('<h3>單位 / 部門</h3>', '<small id="org-total" aria-live="polite"></small>'),
+          row(
+            `<span id="org-edit">${secondary('批量修改', () => batchEdit(selection(), refresh))}</span>`,
+            secondary('批量新增', () => batchAdd(append)),
+            secondary('新增一行', () => append([{}]), 'plus'),
+          ),
+        ) +
+        '<small>勾選多行可統一修改。更名會更新員工現有檔案，歷史訂單保持原名。</small>' +
+        `<div class="scroll"><table id="org">
+        <thead><tr><th><input id="org-all" type="checkbox" aria-label="全選單位及部門"></th><th>單位</th><th>部門</th><th>現有員工</th><th>操作</th></tr></thead>
+        <tbody>${directory.map(line).join('')}</tbody></table>
+        <p id="org-empty">尚未設定單位及部門，可新增一行或批量新增。</p>
+      </div></div>`,
+      (v) => {
+        const rows = entries().map((tr) => ({
+          origin: +tr.dataset.origin,
+          unit: $('[name=unit]', tr).value,
+          dept: $('[name=dept]', tr).value,
+        }));
+        M.editClient(db, c, v, rows);
+        if (!c || ['category', 'subcategory', 'region'].some((k) => filter[k] && filter[k] !== v[k])) {
+          filter = {};
+          page = 1;
+        }
+        save('已保存企業檔案');
+      },
+      '保存檔案',
+      true,
+    );
+    d.classList.add('client-editor');
+    const parent = $('[name=category]', d),
+      child = $('[name=subcategory]', d);
+    parent.oninput = () => {
+      child.value = '';
+      $('#client-children', d).innerHTML = options(subcategories(parent.value.trim()));
+    };
+    $('#org', d).onchange = (ev) => {
+      if (ev.target.id === 'org-all')
+        for (const tr of entries()) $('input[type=checkbox]', tr).checked = ev.target.checked;
+      refresh();
+    };
+    refresh();
+    if (focusOrg) $('.org-panel', d).scrollIntoView({ block: 'start' });
+  }
+
+  function batchEdit(rows, refresh) {
+    const d = modal(
+      '批量修改單位 / 部門',
+      `<p>已選 ${rows.length} 項。留空的欄位沿用各行原值。</p>` +
+        grid(
+          field('新單位', input('unit', '', 'placeholder="保持原值"')),
+          field('新部門', input('dept', '', 'placeholder="保持原值"')),
+        ),
+      (v) => {
+        if (!v.unit && !v.dept) throw Error('請填寫要修改的單位或部門');
+        for (const tr of rows) {
+          if (v.unit) $('[name=unit]', tr).value = v.unit;
+          if (v.dept) $('[name=dept]', tr).value = v.dept;
+          $('input[type=checkbox]', tr).checked = false;
+        }
+        d.close();
+        refresh();
+      },
+      '套用至附表',
     );
   }
+
+  function batchAdd(append) {
+    const d = modal(
+      '批量新增單位 / 部門',
+      bar(
+        '<small>每行一組單位及部門，可直接從 Excel 複製兩欄。</small>',
+        button('下載模板', () =>
+          download('單位及部門', [
+            ['單位', '部門'],
+            ['南灣分行', '客戶服務部'],
+            ['南灣分行', '營運部'],
+          ]),
+        ),
+      ) +
+        field(
+          '貼上資料',
+          '<textarea rows="6" name="rows" placeholder="南灣分行&#9;客戶服務部&#10;南灣分行&#9;營運部"></textarea>',
+        ) +
+        field('或選擇 Excel / CSV 檔案', '<input type="file" name="file" accept=".xlsx,.csv,.tsv">'),
+      async (v) => {
+        if (v.file.size && v.rows) throw Error('請只使用貼上或檔案其中一種方式');
+        let rows;
+        if (v.file.size && v.file.name.toLowerCase().endsWith('.xlsx'))
+          rows = await parseXlsxRows(await v.file.arrayBuffer(), { preserveZeroPadding: true });
+        else {
+          const text = v.file.size ? await v.file.text() : $('[name=rows]', d).value;
+          rows = text
+            .replace(/^\ufeff/, '')
+            .split(/\r?\n/)
+            .map((s) => splitDelimitedLine(s, s.includes('\t') ? '\t' : s.includes('，') ? '，' : ','));
+        }
+        if (!d.open) return;
+        const items = M.orgRows(rows);
+        d.close();
+        append(items);
+      },
+      '加入附表',
+    );
+  }
+
   function qr(c) {
     const url = new URL('v2/entry.html', location.href);
     url.searchParams.set('client', c.id);
@@ -395,7 +628,7 @@ window.orderAdmin = (() => {
   const orgSelect = (c, p) =>
     select(
       'org',
-      c.org.map((g, i) => [i, orgText(g)]),
+      c.org.length ? c.org.map((g, i) => [i, orgText(g)]) : [['', '請先在企業檔案新增單位及部門']],
       p ? c.org.findIndex((g) => g.unit === p.unit && g.dept === p.dept) : 0,
     );
   function staffPage() {
@@ -567,7 +800,7 @@ window.orderAdmin = (() => {
               headers,
               progress
                 ? ['0001', '預約量身', '2026-12-19']
-                : ['0001', '陳嘉儀', '女', current().org[0].unit, current().org[0].dept],
+                : ['0001', '陳嘉儀', '女', current().org[0]?.unit || '單位名稱', current().org[0]?.dept || '部門名稱'],
             ]),
           'down',
         ),

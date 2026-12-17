@@ -319,7 +319,7 @@ function orderClientOptions(label, selected, editing = false) {
   const options = window.orderAdmin?.clients() || [];
   return `<option value="">${label}</option>` + options
     .filter(c => !editing || c.active || c.id === selected)
-    .map(c => `<option value="${escapeHtml(c.id)}" ${selected === c.id ? "selected" : ""}>${escapeHtml(c.name)} · ${escapeHtml(c.id)}</option>`).join("");
+    .map(c => `<option value="${escapeHtml(c.id)}" ${selected === c.id ? "selected" : ""}>${escapeHtml(c.name)} · ${escapeHtml(c.code || c.id)}</option>`).join("");
 }
 
 const orderClientFilter = document.getElementById("order-client-filter");
