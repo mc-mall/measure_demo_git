@@ -4,6 +4,7 @@ window.orderAdmin = (() => {
   const icons = {
     orders: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M8 8h8M8 12h8M8 16h5',
     goods: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+    categories: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17.5h7 M17.5 14v7',
     companies: 'M3 21h18M5 21V3h10v18M15 9h5v12M8 7h4m-4 4h4m-4 4h4',
     staff:
       'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4a4 4 0 0 1 0 7M18 15q4 1 4 6',
@@ -58,6 +59,12 @@ window.orderAdmin = (() => {
   const current = () => client(order.client);
   const writable = () => current().active && order.state !== '已完成';
   const operator = () => currentUser.username;
+  function canManage(name) {
+    if (isOwner()) return true;
+    if (name === 'companies') return hasPermission('client_manage');
+    if (name === 'categories') return hasPermission('client_category_manage');
+    return false;
+  }
   function load() {
     raw = localStorage.getItem(M.key);
     db = raw ? JSON.parse(raw) : M.seed();
@@ -71,7 +78,7 @@ window.orderAdmin = (() => {
     if (firstLink) saveStore(store);
   }
   function save(note = '已保存') {
-    if (!isOwner() || raw !== localStorage.getItem(M.key)) throw Error('其他視窗已更新資料，請重新載入頁面');
+    if (!canManage(view) || raw !== localStorage.getItem(M.key)) throw Error('其他視窗已更新資料，請重新載入頁面');
     const next = JSON.stringify(db);
     try {
       localStorage.setItem(M.key, next);
@@ -97,6 +104,7 @@ window.orderAdmin = (() => {
     return `data-act="${serial}"`;
   }
   function bind(node) {
+    const scope = view;
     for (const b of all('[data-act]', node)) {
       const k = +b.dataset.act;
       if (!pending.has(k)) continue;
@@ -104,7 +112,7 @@ window.orderAdmin = (() => {
       pending.delete(k);
       b.onclick = (ev) => {
         ev.stopPropagation();
-        if (isOwner()) fn(b);
+        if (scope === view && canManage(scope)) fn(b);
       };
     }
   }
@@ -154,6 +162,7 @@ window.orderAdmin = (() => {
     a.scrollIntoView({ block: 'nearest' });
   }
   function modal(name, html, submit, ok = '保存', wide = false) {
+    const scope = view;
     const d = document.createElement('dialog');
     d.className = 'v2' + (wide ? ' wide' : '');
     d.setAttribute('aria-label', name);
@@ -166,7 +175,7 @@ window.orderAdmin = (() => {
     d.onclose = () => d.remove();
     $('form', d).onsubmit = async (ev) => {
       ev.preventDefault();
-      if (!submit || !isOwner()) return;
+      if (!submit || scope !== view || !canManage(scope)) return;
       const data = new FormData(ev.target),
         v = Object.fromEntries([...data].map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x]));
       const missing = all('[required]:enabled', d).find((el) => !el.value.trim());
@@ -195,11 +204,12 @@ window.orderAdmin = (() => {
     downloadCsvBlob(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }), name + '.csv');
   }
   function open(name) {
-    const modern = ['staff', 'companies', 'goods'].includes(name);
+    const modern = ['staff', 'companies', 'categories', 'goods'].includes(name);
     $('.admin-shell').classList.toggle('modern', modern);
-    if (!modern && name !== 'orders') return;
-    if (isOwner()) load();
     view = name;
+    if (!modern && name !== 'orders') return;
+    if (canManage(name)) load();
+    else if (modern) return;
     order = null;
     if (name === 'orders') {
       root = $('#order-roster');
@@ -250,8 +260,10 @@ window.orderAdmin = (() => {
     );
   }
   function render() {
-    if (!root || !isOwner() || (view === 'orders' && !order)) return;
-    const content = order ? orderPage() : { staff: staffPage, companies: companies, goods: goodsPage }[view]();
+    if (!root || !canManage(view) || (view === 'orders' && !order)) return;
+    const content = order
+      ? orderPage()
+      : { staff: staffPage, companies, categories: categoriesPage, goods: goodsPage }[view]();
     root.innerHTML = content;
     bind(root);
     for (const el of all('[data-filter]', root))
@@ -298,7 +310,6 @@ window.orderAdmin = (() => {
   }
 
   const uniqueValues = (values) => [...new Set(values.filter(Boolean))];
-  const regions = () => uniqueValues(['澳門', '香港', '內地', '台灣', ...db.clients.map((c) => c.region)]);
   const categories = () => uniqueValues(db.clientCategories.map((pair) => pair.category));
   const subcategories = (category) =>
     uniqueValues(
@@ -306,6 +317,8 @@ window.orderAdmin = (() => {
     );
 
   function companies() {
+    const showOrders = hasPermission('order_view');
+    const countLink = (count, allowed, action) => (allowed ? button(count, action) : count);
     const clients = db.clients.filter(
       (c) =>
         (!filter.category || c.category === filter.category) &&
@@ -316,21 +329,18 @@ window.orderAdmin = (() => {
     return (
       title(
         '企業客戶',
-        row(
-          secondary('分類管理', categoryEditor),
-          plus('新增客戶', () => companyEditor()),
-        ),
+        plus('新增客戶', () => companyEditor()),
       ) +
       box(
         tools(
-          search('搜尋名稱、代號、單位或部門'),
+          search('搜尋名稱、代號或單位'),
           dropdown('category', '全部一級分類', categories()),
           dropdown('subcategory', '全部二級分類', subcategories(filter.category)),
-          dropdown('region', '全部地區', regions()),
+          dropdown('region', '全部地區', M.regions),
           button('重設', reset, 'quiet'),
         ) +
           list(
-            ['客戶名稱 / 代號', '客戶分類', '所在地區', '單位 / 部門', '員工', '訂單', '備註', '狀態', '操作'],
+            ['客戶名稱 / 代號', '客戶分類', '所在地區', '單位', '員工', '訂單', '備註', '狀態', '操作'],
             clients,
             (c) => [
               button(c.name, () => companyEditor(c), 'name') + `<small>${e(c.code)}</small>`,
@@ -338,13 +348,13 @@ window.orderAdmin = (() => {
                 ? `<span class="category-path">${e(c.category)} <span> / </span> ${e(c.subcategory)}</span>`
                 : '未分類',
               e(c.region || '—'),
-              button(`${new Set(c.org.map((g) => g.unit)).size} / ${c.org.length}`, () => companyEditor(c, true)),
-              button(db.staff.filter((p) => p.client === c.id).length + ' 人', () => {
+              button(c.org.length + ' 個', () => companyEditor(c, true)),
+              countLink(db.staff.filter((p) => p.client === c.id).length + ' 人', isOwner(), () => {
                 switchView('staff');
                 filter.client = c.id;
                 render();
               }),
-              button(db.orders.filter((o) => o.client === c.id).length + ' 單', () => {
+              countLink(db.orders.filter((o) => o.client === c.id).length + ' 單', showOrders, () => {
                 switchView('orders');
                 orderClientFilter.value = c.id;
                 renderOrders();
@@ -353,8 +363,8 @@ window.orderAdmin = (() => {
               state(c.active ? '啟用' : '已停用'),
               row(
                 button('編輯', () => companyEditor(c)),
-                button('企業入口', () => qr(c)),
-                button(c.active ? '停用' : '啟用', () => toggle(c)),
+                isOwner() ? button('企業入口', () => qr(c)) : '',
+                isOwner() ? button(c.active ? '停用' : '啟用', () => toggle(c)) : '',
               ),
             ],
           ),
@@ -372,70 +382,97 @@ window.orderAdmin = (() => {
       '確認',
     );
   }
-  const suggestions = (name, values) => `<datalist id="${name}">${options(values)}</datalist>`;
-  function categoryEditor() {
-    function child(pair = {}, origin = -1) {
+  function categoriesPage() {
+    const groups = categories().filter((name) => matches(name, ...subcategories(name)));
+    return (
+      title(
+        '客戶分類',
+        plus('新增分類', () => categoryEditor()),
+      ) +
+      box(
+        tools(search('搜尋一級或二級分類'), button('重設', reset, 'quiet')) +
+          list(
+            ['一級分類', '二級分類', '關聯客戶', '操作'],
+            groups,
+            (name) => {
+              const labels = subcategories(name);
+              const used = db.clients.filter((c) => c.category === name).length;
+              return [
+                `<strong>${e(name)}</strong>`,
+                `<div class="category-children">${labels.map((label) => tag(label, 'blue')).join('')}</div>`,
+                used + ' 家',
+                row(
+                  button('編輯', () => categoryEditor(name)),
+                  used ? '' : button('移除', () => removeCategory(name)),
+                ),
+              ];
+            },
+            filter.q ? '沒有符合的分類' : '尚未設定客戶分類',
+          ),
+      )
+    );
+  }
+
+  function removeCategory(name) {
+    modal(
+      '移除客戶分類',
+      `<p>確定移除「${e(name)}」及其二級分類？</p>`,
+      () => {
+        M.editCategories(
+          db,
+          db.clientCategories.map((pair, origin) => ({ ...pair, origin })).filter((pair) => pair.category !== name),
+        );
+        save('已移除分類');
+      },
+      '確認移除',
+    );
+  }
+
+  function categoryEditor(name = '') {
+    const allPairs = db.clientCategories.map((pair, origin) => ({ ...pair, origin }));
+    const children = allPairs.filter((pair) => pair.category === name);
+    function line(pair = {}) {
       const used = db.clients.filter((c) => c.category === pair.category && c.subcategory === pair.subcategory).length;
       const remove = used
-        ? `<small>${used} 家</small>`
-        : button('移除', (b) => {
-            const group = b.closest('tr');
-            b.closest('[data-origin]').remove();
-            if (!$('[data-origin]', group)) group.remove();
-          });
-      return `<div class="flex" data-origin="${origin}">
+        ? `<small>${used} 家客戶</small>`
+        : button('移除', (b) => b.closest('[data-origin]').remove());
+      return `<div class="flex" data-origin="${pair.origin ?? -1}">
         ${input('subcategory', pair.subcategory, 'required aria-label="二級分類" placeholder="例如：中國銀行"')}
         ${remove}
       </div>`;
     }
-    function parent(name) {
-      const add = button(
-        '新增二級分類',
-        (b) => {
-          const children = $('.stack', b.closest('tr'));
-          children.insertAdjacentHTML('beforeend', child());
-          bind(children);
-          $('div:last-child input', children).focus();
-        },
-        'link',
-        'plus',
-      );
-      const children = db.clientCategories.map((pair, i) => (pair.category === name ? child(pair, i) : '')).join('');
-      return `<tr>
-        <td>${input('category', name, 'required aria-label="一級分類" placeholder="例如：企業"')}</td>
-        <td><div class="stack">${children || child()}</div>${add}</td>
-      </tr>`;
-    }
     const d = modal(
-      '分類管理',
-      bar(
-        '<small>更名會同步更新使用該分類的客戶。</small>',
-        secondary(
-          '新增一級分類',
-          () => {
-            const body = $('tbody', d);
-            body.insertAdjacentHTML('beforeend', parent(''));
-            bind(body);
-            $('tr:last-child input', body).focus();
-          },
-          'plus',
-        ),
-      ) +
-        `<table><thead><tr><th>一級分類</th><th>二級分類</th></tr></thead>
-        <tbody>${categories().map(parent).join('')}</tbody></table>`,
-      () => {
-        const rows = all('tbody tr', d).flatMap((group) => {
-          const category = $('[name=category]', group).value.trim();
-          return all('[data-origin]', group).map((line) => ({
-            origin: +line.dataset.origin,
-            category,
-            subcategory: $('input', line).value,
-          }));
-        });
-        M.editCategories(db, rows);
-        delete filter.category;
-        delete filter.subcategory;
-        save('已更新客戶分類');
+      name ? '編輯客戶分類' : '新增客戶分類',
+      field('一級分類', input('category', name, 'required placeholder="例如：企業、學校"')) +
+        bar(
+          '<h3>二級分類</h3>',
+          secondary(
+            '新增二級分類',
+            () => {
+              const rows = $('.category-lines', d);
+              rows.insertAdjacentHTML('beforeend', line());
+              bind(rows);
+              $('div:last-child input', rows).focus();
+            },
+            'plus',
+          ),
+        ) +
+        `<div class="stack category-lines">${children.length ? children.map(line).join('') : line()}</div>` +
+        (name ? '<small>更名會同步更新關聯客戶。已使用的分類不能移除。</small>' : ''),
+      (v) => {
+        if (v.category !== name && categories().includes(v.category)) throw Error('一級分類已存在，請從列表編輯該分類');
+        const next = all('[data-origin]', d).map((el) => ({
+          origin: +el.dataset.origin,
+          category: v.category,
+          subcategory: $('input', el).value,
+        }));
+        if (!next.length) throw Error('請至少新增一個二級分類');
+        const rest = allPairs.filter((pair) => pair.category !== name);
+        rest.splice(name ? children[0].origin : 0, 0, ...next);
+        M.editCategories(db, rest);
+        filter = {};
+        page = 1;
+        save('已保存客戶分類');
       },
       '保存分類',
     );
@@ -443,14 +480,23 @@ window.orderAdmin = (() => {
   }
 
   function companyEditor(c, focusOrg = false) {
+    if (!db.clientCategories.length) {
+      showToast('請先在「客戶分類」建立分類');
+      return;
+    }
+    const regionPrompt =
+      c?.region && !M.regions.includes(c.region) ? '請重新選擇（原為' + c.region + '）' : '請選擇地區';
+    const childOptions = (parent) => [
+      ['', parent ? '請選擇二級分類' : '請先選擇一級分類'],
+      ...(parent ? subcategories(parent) : []),
+    ];
     const directory = c?.org || [];
     const companyPeople = c ? db.staff.filter((p) => p.client === c.id) : [];
     const line = (v = {}, origin = -1) => {
-      const count = companyPeople.filter((p) => p.unit === v.unit && p.dept === v.dept).length;
+      const count = companyPeople.filter((p) => p.unit === v.unit).length;
       return `<tr data-origin="${origin}">
-        <td><input type="checkbox" aria-label="選取單位及部門"></td>
+        <td><input type="checkbox" aria-label="選取單位"></td>
         <td>${input('unit', v.unit, 'required aria-label="單位" placeholder="單位名稱"')}</td>
-        <td>${input('dept', v.dept, 'required aria-label="部門" placeholder="部門名稱"')}</td>
         <td>${count} 人</td>
         <td>${
           count
@@ -489,34 +535,30 @@ window.orderAdmin = (() => {
         `<div class="client-fields">
         ${field('客戶名稱', input('name', c?.name, 'required placeholder="例如：中國銀行澳門分行"'))}
         ${field('客戶代號', input('code', c?.code, 'required placeholder="例如：BOC_macau"'))}
-        ${field('所在地區', input('region', c?.region, 'required list="client-regions" placeholder="選擇或輸入地區"'))}
-        ${field('一級分類', input('category', c?.category, 'required list="client-parents" placeholder="選擇或輸入，如企業"'))}
-        ${field('二級分類', input('subcategory', c?.subcategory, 'required list="client-children" placeholder="選擇或輸入，如中國銀行"'))}
+        ${field('所在地區', select('region', [['', regionPrompt], ...M.regions], c?.region))}
+        ${field('一級分類', select('category', [['', '請選擇一級分類'], ...categories()], c?.category))}
+        ${field('二級分類', select('subcategory', childOptions(c?.category), c?.subcategory, c?.category ? 'required' : 'required disabled'))}
         ${field('備註（選填）', `<textarea name="remark" rows="1" placeholder="填寫備註">${e(c?.remark)}</textarea>`)}
       </div>` +
-        suggestions('client-regions', regions()) +
-        suggestions('client-parents', categories()) +
-        suggestions('client-children', subcategories(c?.category)) +
         '<div class="org-panel">' +
         bar(
-          row('<h3>單位 / 部門</h3>', '<small id="org-total" aria-live="polite"></small>'),
+          row('<h3>單位</h3>', '<small id="org-total" aria-live="polite"></small>'),
           row(
             `<span id="org-edit">${secondary('批量修改', () => batchEdit(selection(), refresh))}</span>`,
             secondary('批量新增', () => batchAdd(append)),
             secondary('新增一行', () => append([{}]), 'plus'),
           ),
         ) +
-        '<small>勾選多行可統一修改。更名會更新員工現有檔案，歷史訂單保持原名。</small>' +
+        '<small>勾選多行可批量更名。更名會更新員工現有檔案，歷史訂單保持原名。</small>' +
         `<div class="scroll"><table id="org">
-        <thead><tr><th><input id="org-all" type="checkbox" aria-label="全選單位及部門"></th><th>單位</th><th>部門</th><th>現有員工</th><th>操作</th></tr></thead>
+        <thead><tr><th><input id="org-all" type="checkbox" aria-label="全選單位"></th><th>單位名稱</th><th>現有員工</th><th>操作</th></tr></thead>
         <tbody>${directory.map(line).join('')}</tbody></table>
-        <p id="org-empty">尚未設定單位及部門，可新增一行或批量新增。</p>
+        <p id="org-empty">尚未設定單位，可新增一行或批量新增。</p>
       </div></div>`,
       (v) => {
         const rows = entries().map((tr) => ({
           origin: +tr.dataset.origin,
           unit: $('[name=unit]', tr).value,
-          dept: $('[name=dept]', tr).value,
         }));
         M.editClient(db, c, v, rows);
         if (!c || ['category', 'subcategory', 'region'].some((k) => filter[k] && filter[k] !== v[k])) {
@@ -531,9 +573,9 @@ window.orderAdmin = (() => {
     d.classList.add('client-editor');
     const parent = $('[name=category]', d),
       child = $('[name=subcategory]', d);
-    parent.oninput = () => {
-      child.value = '';
-      $('#client-children', d).innerHTML = options(subcategories(parent.value.trim()));
+    parent.onchange = () => {
+      child.disabled = !parent.value;
+      child.innerHTML = options(childOptions(parent.value));
     };
     $('#org', d).onchange = (ev) => {
       if (ev.target.id === 'org-all')
@@ -545,20 +587,26 @@ window.orderAdmin = (() => {
   }
 
   function batchEdit(rows, refresh) {
+    const fields = rows.map((tr) => $('[name=unit]', tr));
     const d = modal(
-      '批量修改單位 / 部門',
-      `<p>已選 ${rows.length} 項。留空的欄位沿用各行原值。</p>` +
-        grid(
-          field('新單位', input('unit', '', 'placeholder="保持原值"')),
-          field('新部門', input('dept', '', 'placeholder="保持原值"')),
+      '批量修改單位',
+      `<p>已選 ${fields.length} 個單位。請按附表順序每行填寫一個名稱，可直接貼上 Excel 的一欄資料。</p>` +
+        field(
+          '單位名稱',
+          `<textarea name="units" rows="7" required>${e(fields.map((el) => el.value).join('\n'))}</textarea>`,
         ),
-      (v) => {
-        if (!v.unit && !v.dept) throw Error('請填寫要修改的單位或部門');
-        for (const tr of rows) {
-          if (v.unit) $('[name=unit]', tr).value = v.unit;
-          if (v.dept) $('[name=dept]', tr).value = v.dept;
-          $('input[type=checkbox]', tr).checked = false;
-        }
+      () => {
+        const values = $('[name=units]', d)
+          .value.trim()
+          .split(/\r?\n/)
+          .map((s) => s.trim());
+        if (values.length !== fields.length || values.some((v) => !v || v.includes('\t')))
+          throw Error(`請填寫 ${fields.length} 行，每行一個單位名稱`);
+        if (new Set(values).size !== values.length) throw Error('單位名稱不能重複');
+        fields.forEach((el, i) => {
+          el.value = values[i];
+          $('input[type=checkbox]', rows[i]).checked = false;
+        });
         d.close();
         refresh();
       },
@@ -568,21 +616,12 @@ window.orderAdmin = (() => {
 
   function batchAdd(append) {
     const d = modal(
-      '批量新增單位 / 部門',
+      '批量新增單位',
       bar(
-        '<small>每行一組單位及部門，可直接從 Excel 複製兩欄。</small>',
-        button('下載模板', () =>
-          download('單位及部門', [
-            ['單位', '部門'],
-            ['南灣分行', '客戶服務部'],
-            ['南灣分行', '營運部'],
-          ]),
-        ),
+        '<small>每行一個單位，可直接從 Excel 複製一欄。</small>',
+        button('下載模板', () => download('單位名單', [['單位名稱'], ['南灣分行'], ['北區分行']])),
       ) +
-        field(
-          '貼上資料',
-          '<textarea rows="6" name="rows" placeholder="南灣分行&#9;客戶服務部&#10;南灣分行&#9;營運部"></textarea>',
-        ) +
+        field('貼上資料', '<textarea rows="6" name="rows" placeholder="南灣分行&#10;北區分行"></textarea>') +
         field('或選擇 Excel / CSV 檔案', '<input type="file" name="file" accept=".xlsx,.csv,.tsv">'),
       async (v) => {
         if (v.file.size && v.rows) throw Error('請只使用貼上或檔案其中一種方式');
@@ -624,16 +663,16 @@ window.orderAdmin = (() => {
         }),
     );
   }
-  const orgText = (p) => p.unit + ' · ' + p.dept;
+  const orgText = (p) => p.unit;
   const orgSelect = (c, p) =>
     select(
       'org',
-      c.org.length ? c.org.map((g, i) => [i, orgText(g)]) : [['', '請先在企業檔案新增單位及部門']],
-      p ? c.org.findIndex((g) => g.unit === p.unit && g.dept === p.dept) : 0,
+      c.org.length ? c.org.map((g, i) => [i, orgText(g)]) : [['', '請先在企業檔案新增單位']],
+      p ? c.org.findIndex((g) => g.unit === p.unit) : 0,
     );
   function staffPage() {
     const people = db.staff.filter(
-      (p) => (!filter.client || filter.client === p.client) && matches(p.no, p.name, p.id, p.unit, p.dept),
+      (p) => (!filter.client || filter.client === p.client) && matches(p.no, p.name, p.id, p.unit),
     );
     return (
       title(
@@ -646,12 +685,12 @@ window.orderAdmin = (() => {
           dropdown('client', '全部客戶', clients()),
           button('重設', reset, 'quiet'),
         ) +
-          list(['姓名 / 工號', '企業', '現單位 / 部門', '參與訂單', '量身版本', '操作'], people, (p) => {
+          list(['姓名 / 工號', '企業', '現單位', '參與訂單', '量身版本', '操作'], people, (p) => {
             const links = M.members(db, p);
             return [
               sub(p.name, p.no),
               e(client(p.client).name),
-              sub(p.unit, p.dept),
+              e(p.unit),
               links.length,
               links.reduce((n, x) => n + x.member.versions.length, 0),
               row(
@@ -670,7 +709,7 @@ window.orderAdmin = (() => {
       '員工檔案 · ' + p.name,
       sub(client(p.client).name + ' · ' + p.no + ' · ' + p.gender, '永久 ID · ' + p.id) +
         bar(
-          sub('現單位及部門', orgText(p)),
+          sub('現單位', orgText(p)),
           button('確認調動', () => transfer(p), 'outline', '', !client(p.client).active),
         ) +
         '<h3>參與訂單</h3>' +
@@ -690,7 +729,7 @@ window.orderAdmin = (() => {
         '<h3>調動記錄</h3>' +
         table(
           ['日期', '原組織', '調往', '操作人'],
-          p.moves.map((a) => [a.date, e(orgText(a)), e(a.toUnit + ' · ' + a.toDept), e(a.operator)]),
+          p.moves.map((a) => [a.date, e(orgText(a)), e(a.toUnit), e(a.operator)]),
           '尚無調動',
         ),
       null,
@@ -703,7 +742,7 @@ window.orderAdmin = (() => {
     modal(
       '確認調動',
       sub(p.name + ' · ' + p.no, orgText(p)) +
-        field('新單位與部門', orgSelect(c, p)) +
+        field('新單位', orgSelect(c, p)) +
         '<small>原訂單的姓名、組織及擬交付單位保持不變。</small>',
       (v) => {
         M.transfer(c, p, c.org[v.org], operator());
@@ -726,7 +765,7 @@ window.orderAdmin = (() => {
           field('員工編號', input('no')),
           field('姓名', input('name')),
           field('性別', select('gender', ['男', '女'])),
-          field('單位與部門', orgSelect(c)),
+          field('單位', orgSelect(c)),
         ),
       (v) => {
         const target = client(v.client || c.id);
@@ -755,8 +794,8 @@ window.orderAdmin = (() => {
         checked('all', '1', '全選篩選結果'),
       ) +
         table(
-          ['姓名', '工號', '單位', '部門'],
-          people.map((p) => [checked('person', p.id, p.name), e(p.no), e(p.unit), e(p.dept)]),
+          ['姓名', '工號', '單位'],
+          people.map((p) => [checked('person', p.id, p.name), e(p.no), e(p.unit)]),
           '所有員工均已加入此單',
         ),
       (v, d, data) => {
@@ -782,7 +821,7 @@ window.orderAdmin = (() => {
       });
     };
   }
-  const rosterHeaders = ['員工編號', '姓名', '性別', '單位', '部門'];
+  const rosterHeaders = ['員工編號', '姓名', '性別', '單位'];
   function importFile(progress = false) {
     const headers = progress ? ['員工編號', '目標狀態', '日期'] : rosterHeaders;
     const d = modal(
@@ -800,7 +839,7 @@ window.orderAdmin = (() => {
               headers,
               progress
                 ? ['0001', '預約量身', '2026-12-19']
-                : ['0001', '陳嘉儀', '女', current().org[0]?.unit || '單位名稱', current().org[0]?.dept || '部門名稱'],
+                : ['0001', '陳嘉儀', '女', current().org[0]?.unit || '單位名稱'],
             ]),
           'down',
         ),
@@ -843,10 +882,7 @@ window.orderAdmin = (() => {
     const c = current(),
       items = records.map((r) =>
         Object.fromEntries(
-          (progress ? ['no', 'stage', 'date'] : ['no', 'name', 'gender', 'unit', 'dept']).map((k, i) => [
-            k,
-            r.values[i],
-          ]),
+          (progress ? ['no', 'stage', 'date'] : ['no', 'name', 'gender', 'unit']).map((k, i) => [k, r.values[i]]),
         ),
       );
     function status(i) {
@@ -1050,7 +1086,7 @@ window.orderAdmin = (() => {
       list(
         progress
           ? ['員工 / 工號', '服裝', '預約時間', '量身版本', '預計交付', '執行進度', '操作']
-          : ['員工 / 工號', '訂單單位 / 部門', '現單位', '擬交付單位', '進度', '服裝', '操作'],
+          : ['員工 / 工號', '訂單單位', '現單位', '擬交付單位', '進度', '服裝', '操作'],
         members,
         (m) => {
           const p = person(m),
@@ -1075,7 +1111,7 @@ window.orderAdmin = (() => {
               ]
             : [
                 name,
-                sub(m.unit, m.dept),
+                e(m.unit),
                 e(p.unit),
                 e(m.delivery),
                 stage,
@@ -1438,6 +1474,7 @@ window.orderAdmin = (() => {
     clients: () => db?.clients || JSON.parse(localStorage.getItem(M.key) || '{}').clients || [],
     hasMembers: (id) => db.orders.some((o) => o.recordId === id && o.people.length),
     roster(id) {
+      if (!isOwner()) return;
       load();
       const selected = db.orders.find((o) => o.recordId === id);
       if (selected) detail(selected);
@@ -1447,4 +1484,4 @@ window.orderAdmin = (() => {
     },
   };
 })();
-if (isOwner()) window.orderAdmin.open('orders');
+if (currentUser) window.orderAdmin.open(document.querySelector('.nav button.is-active')?.dataset.view);

@@ -132,3 +132,19 @@ test('alteration status normalization preserves the QC gate after tailor return'
   assert.equal(store.alterationTasks[1].status, '门市质检');
   assert.equal(store.alterationTasks[1].items[0].status, '门市质检');
 });
+
+test('sales permissions are limited to the directory and migration preserves existing role assignments', () => {
+  const w = setup();
+  const sales = w.read().roles.find(role => role.id === 'ROLE_SALES');
+  assert.deepEqual([...sales.permissions], ['client_manage', 'client_category_manage']);
+  const legacy = {roles: [{id:'CUSTOM', name:'量體', status:'enabled', permissions:['employee_view']}], subaccounts:[{role_ids:['CUSTOM']}]};
+  const store = w.normalize(legacy);
+  assert.deepEqual([...store.subaccounts[0].role_ids], ['CUSTOM']);
+  assert.deepEqual([...store.roles[0].permissions], ['employee_view']);
+  assert.equal(store.roles.filter(role => role.id === 'ROLE_SALES').length, 1);
+  store.roles = store.roles.filter(role => role.id !== 'ROLE_SALES');
+  assert.equal(w.normalize(store).roles.length, 1);
+  const custom = w.normalize({roles:[{id:'CUSTOM_SALES', name:'銷售', permissions:['order_view']}]});
+  assert.equal(custom.roles.length,1);
+  assert.deepEqual([...custom.roles[0].permissions], ['order_view']);
+});

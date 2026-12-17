@@ -122,7 +122,7 @@
   justify-items: start;
 }
 .modern .current-user:before {
-  content: '管';
+  content: attr(data-initial);
   position: absolute;
   display: grid;
   place-items: center;
@@ -702,7 +702,7 @@ dialog.v2 .error {
 .v2.preview .cell {
   width: 105px;
 }
-.v2.preview table:has(th:nth-child(8)) td:nth-child(6) input {
+.v2.preview table:has(th:nth-child(7)) td:nth-child(6) input {
   width: 60px;
 }
 .v2.preview .cause:empty {
@@ -1008,7 +1008,7 @@ dialog.v2.client-editor {
 .v2 #org {
   min-width: 550px;
 }
-.v2 #org :is(th, td), .v2.category-editor :is(th, td) {
+.v2 #org :is(th, td) {
   padding: 8px 10px;
 }
 .v2 #org :is(th, td):first-child {
@@ -1020,7 +1020,7 @@ dialog.v2.client-editor {
   white-space: nowrap;
   text-align: center;
 }
-.v2 #org input:not([type=checkbox]), .v2.category-editor input {
+.v2 #org input:not([type=checkbox]) {
   width: 100%;
   min-height: 34px;
   padding: 6px 10px;
@@ -1038,21 +1038,31 @@ dialog.v2.client-editor {
   opacity: .5;
   cursor: not-allowed;
 }
-dialog.v2.category-editor {
-  width: min(670px, 95vw);
+#view-categories .category-children {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  white-space: normal;
 }
-.v2.category-editor td {
-  vertical-align: top;
-  padding-block: 14px;
+#view-categories .category-children .tag {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
-.v2.category-editor td:first-child {
-  width: 35%;
+#view-categories :is(th, td):first-child {
+  width: 20%;
 }
-.v2.category-editor .flex input {
+#view-categories :is(th, td):nth-last-child(-n+2) {
+  width: 130px;
+}
+.v2.category-editor .category-lines input {
   flex: 1;
 }
-.v2.category-editor td > .link {
-  margin-top: 10px;
+.v2.category-editor .category-lines :is(small, button) {
+  width: 70px;
+  text-align: center;
+}
+.v2 .client-fields select {
+  width: 100%;
 }
 @media (max-width: 750px) {
   .v2 .client-fields {

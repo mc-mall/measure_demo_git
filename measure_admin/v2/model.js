@@ -22,8 +22,15 @@ const OrderModel = (() => {
     HJ: ['學校', '濠江中學', '澳門', 'HJ'],
     HB: ['企業', '海灣酒店', '香港', 'HB'],
   };
+  const regions = Object.freeze(['澳門', '香港', '內地', '台灣', '海外']);
   const sameCategory = (a, b) => a.category === b.category && a.subcategory === b.subcategory;
   function prepareClients(db) {
+    const aliases = new Map([
+      ['澳门', '澳門'],
+      ['内地', '內地'],
+      ['台湾', '台灣'],
+      ['臺灣', '台灣'],
+    ]);
     db.clientCategories ??= [{ category: '學校', subcategory: '教業中學' }];
     for (const c of db.clients) {
       const [category, subcategory, region, code] = Object.hasOwn(clientSamples, c.id) ? clientSamples[c.id] : [];
@@ -35,7 +42,13 @@ const OrderModel = (() => {
       c.category ??= category || '';
       c.subcategory ??= subcategory || '';
       c.region ??= region || '';
+      c.region = aliases.get(c.region) || c.region;
       c.remark ??= '';
+      // Preserve the old directory for reference. Current membership uses the unit only.
+      if (c.org.some((g) => 'dept' in g)) {
+        c.previousOrg ??= c.org;
+        c.org = [...new Set(c.org.map((g) => g.unit))].map((unit) => ({ unit }));
+      }
       if (c.category && c.subcategory && !db.clientCategories.some((pair) => sameCategory(pair, c)))
         db.clientCategories.push({ category: c.category, subcategory: c.subcategory });
     }
@@ -69,12 +82,12 @@ const OrderModel = (() => {
     for (const [index, row] of rows.entries()) {
       const cells = Array.from(row || [], (v) => String(v ?? '').trim());
       if (!cells.some(Boolean)) continue;
-      const [unit, dept, ...extra] = cells;
-      if (!items.length && ['單位', '单位'].includes(unit) && ['部門', '部门'].includes(dept)) continue;
-      if (!unit || !dept || extra.some(Boolean)) throw Error(`第 ${index + 1} 行請提供單位和部門兩欄`);
-      items.push({ unit, dept });
+      const [unit, ...extra] = cells;
+      if (!unit || extra.some(Boolean)) throw Error(`第 ${index + 1} 行請只提供一欄單位名稱`);
+      if (!items.length && ['單位', '单位', '單位名稱', '单位名称'].includes(unit)) continue;
+      items.push({ unit });
     }
-    if (!items.length) throw Error('請貼上單位及部門或選擇檔案');
+    if (!items.length) throw Error('請貼上單位名稱或選擇檔案');
     return items;
   }
 
@@ -84,22 +97,24 @@ const OrderModel = (() => {
       profile[key] = (values[key] || '').trim();
     if (!profile.name || !profile.code || !profile.region || !profile.category || !profile.subcategory)
       throw Error('請填齊客戶名稱、代號、所在地區及兩級分類');
+    if (!regions.includes(profile.region)) throw Error('請從清單選擇所在地區');
+    if (!db.clientCategories.some((pair) => sameCategory(pair, profile))) throw Error('請選擇已設定的客戶分類');
     if (db.clients.some((c) => c !== current && c.code.toLowerCase() === profile.code.toLowerCase()))
       throw Error('客戶代號已存在，請使用其他代號');
-    const org = rows.map(({ unit, dept }) => ({ unit: unit.trim(), dept: dept.trim() }));
+    const org = rows.map(({ unit }) => ({ unit: unit.trim() }));
     const seen = new Set();
     for (const [i, g] of org.entries()) {
-      if (!g.unit || !g.dept) throw Error(`第 ${i + 1} 行請填齊單位及部門`);
-      const key = JSON.stringify(g);
-      if (seen.has(key)) throw Error(`第 ${i + 1} 行重複了「${g.unit} / ${g.dept}」`);
+      if (!g.unit) throw Error(`第 ${i + 1} 行請填寫單位名稱`);
+      const key = g.unit;
+      if (seen.has(key)) throw Error(`第 ${i + 1} 行重複了「${g.unit}」`);
       seen.add(key);
     }
     const changes = [];
     if (current) {
       for (const p of db.staff.filter((p) => p.client === current.id)) {
-        const origin = current.org.findIndex((g) => g.unit === p.unit && g.dept === p.dept);
+        const origin = current.org.findIndex((g) => g.unit === p.unit);
         const i = rows.findIndex((r) => r.origin === origin);
-        if (origin < 0 || i < 0) throw Error(`「${p.unit} / ${p.dept}」仍有員工，請先調動員工再移除`);
+        if (origin < 0 || i < 0) throw Error(`「${p.unit}」仍有員工，請先調動員工再移除`);
         changes.push([p, org[i]]);
       }
     }
@@ -108,21 +123,18 @@ const OrderModel = (() => {
     const record = current || { id: id('CLIENT'), active: true };
     Object.assign(record, profile, { org });
     if (!current) db.clients.unshift(record);
-    if (!db.clientCategories.some((pair) => sameCategory(pair, record)))
-      db.clientCategories.push({ category: record.category, subcategory: record.subcategory });
     return record;
   }
-  const inOrg = (client, v) => client.org.some((r) => r.unit === v.unit && r.dept === v.dept);
+  const inOrg = (client, v) => client.org.some((r) => r.unit === v.unit);
   function classify(db, client, order, input, batch = [input]) {
     const old = db.staff.find((p) => p.client === client.id && p.no === input.no);
     const result = (status, reason = '') => ({ status, reason, old });
-    if (!input.no || !input.name || !input.unit || !input.dept || !['男', '女'].includes(input.gender))
+    if (!input.no || !input.name || !input.unit || !['男', '女'].includes(input.gender))
       return result('失敗', '請填齊資料，性別須為男或女');
     if (batch.some((p) => p !== input && p.no === input.no)) return result('衝突', '同批工號重複');
     if (old && (old.name !== input.name || old.gender !== input.gender)) return result('衝突', '同號身份不符，請核實');
-    if (old && (old.unit !== input.unit || old.dept !== input.dept))
-      return result('衝突', '組織不符，請先在員工檔案確認調動');
-    if (!inOrg(client, input)) return result('失敗', '客戶未設定此單位及部門');
+    if (old && old.unit !== input.unit) return result('衝突', '組織不符，請先在員工檔案確認調動');
+    if (!inOrg(client, input)) return result('失敗', '客戶未設定此單位');
     if (!old) return result('新增');
     return !order || order.people.some((m) => m.person === old.id) ? result('重複', '已存在') : result('複用');
   }
@@ -133,7 +145,6 @@ const OrderModel = (() => {
       person: p.id,
       name: p.name,
       unit: p.unit,
-      dept: p.dept,
       delivery: p.unit,
       stage: 0,
       lines: [],
@@ -153,10 +164,10 @@ const OrderModel = (() => {
   }
   function transfer(client, p, target, operator) {
     if (p.client !== client.id || !inOrg(client, target)) throw Error('未找到所選組織');
-    if (p.unit === target.unit && p.dept === target.dept) throw Error('請選擇不同單位或部門');
-    p.moves.push({ unit: p.unit, dept: p.dept, toUnit: target.unit, toDept: target.dept, date: today(), operator });
+    if (p.unit === target.unit) throw Error('請選擇不同單位');
+    p.moves.push({ unit: p.unit, toUnit: target.unit, date: today(), operator });
     p.unit = target.unit;
-    p.dept = target.dept;
+    delete p.dept;
   }
   // Convert the former prototype's choices once, keeping existing employee and version IDs.
   function splitSelections(order, staff) {
@@ -419,9 +430,7 @@ const OrderModel = (() => {
       name,
       id: ['BOC', 'MC', 'HJ', 'HB'][i],
       active: true,
-      org: (i ? ['總部', '分部'] : ['南灣分行', '北區分行', '氹仔分行']).flatMap((unit) =>
-        (i === 2 ? ['中一', '中二'] : ['客戶服務部', '營運部', '行政部']).map((dept) => ({ unit, dept })),
-      ),
+      org: (i ? ['總部', '分部'] : ['南灣分行', '北區分行', '氹仔分行']).map((unit) => ({ unit })),
     }));
     const goods = [
       [
@@ -573,6 +582,7 @@ const OrderModel = (() => {
     return db;
   }
   return {
+    regions,
     prepareClients,
     editCategories,
     editClient,

@@ -80,6 +80,10 @@ const comparisonState = { step: 1, garmentSignature: "", results: [], stats: nul
 // without changing the role editor or storage shape.
 const rolePermissionMatrix = [
   { group: "工作台", pages: [{ name: "總覽", permissions: [{ key: "dashboard_view", label: "查詢" }] }] },
+  { group: "客戶管理", pages: [
+    { name: "企業客戶", permissions: [{ key: "client_manage", label: "查詢 / 新增 / 編輯" }] },
+    { name: "客戶分類", permissions: [{ key: "client_category_manage", label: "維護分類" }] },
+  ] },
   { group: "量體管理", pages: [
     { name: "員工管理", permissions: [{ key: "employee_view", label: "查詢" }] },
     { name: "男士量體記錄", permissions: [{ key: "record_view_male", label: "查詢" }, { key: "record_export", label: "導出" }, { key: "measurement_followup", label: "跟進" }] },
@@ -233,10 +237,17 @@ function uid(prefix) {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
 }
 
+function initialAdminView() {
+  if (isOwner()) return "orders";
+  const priority = ["companies", "categories", "employees", "after-sales", "alterations", "records-male"];
+  return priority.find(name => navButtons.some(btn => btn.dataset.view === name && !btn.hidden))
+    || navButtons.find(btn => !btn.hidden)?.dataset.view || "dashboard";
+}
+
 function switchView(name) {
   const navView = (view) => view === "signatures" ? "orders" : view;
   const targetButton = navButtons.find((button) => button.dataset.view === navView(name));
-  if (!targetButton || targetButton.hidden) name = isOwner() ? "dashboard" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard");
+  if (!targetButton || targetButton.hidden) name = initialAdminView();
   views.forEach((view) => view.classList.toggle("is-active", view.id === `view-${name}`));
   navButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.view === navView(name)));
   document.getElementById("view-title").textContent = navButtons.find((button) => button.dataset.view === name)?.textContent || "總覽";
@@ -252,8 +263,14 @@ function applyAccessPolicy() {
   document.getElementById("current-user-name").textContent = currentUser?.name || currentUser?.username || "";
   const roleName = isOwner() ? "主賬號 · 全部權限" : (rolesForAccount(currentUser).map((role) => role.name).join("、") || "子賬號 · 舊權限");
   document.getElementById("current-user-role").textContent = roleName;
+  userBox.dataset.initial = isOwner() ? "管" : (currentUser?.name || currentUser?.username || "").slice(0, 1);
+  document.querySelectorAll(".nav-section").forEach(heading => {
+    let next = heading.nextElementSibling;
+    while (next?.matches("button[hidden]")) next = next.nextElementSibling;
+    heading.hidden = !next?.matches("button[data-view]");
+  });
   const active = navButtons.find((button) => button.classList.contains("is-active"));
-  if (active?.hidden) switchView(hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard");
+  if (active?.hidden) switchView(initialAdminView());
 }
 
 function orderLabel(orderId) {
@@ -2440,7 +2457,7 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
   document.getElementById("admin-shell").hidden = false;
   event.currentTarget.reset();
   applyAccessPolicy();
-  switchView(isOwner() ? "orders" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : hasPermission("record_view_male") ? "records-male" : "dashboard"));
+  switchView(initialAdminView());
   renderAll();
 });
 
@@ -3191,7 +3208,7 @@ if (currentUser) {
   document.getElementById("login-view").hidden = true;
   document.getElementById("admin-shell").hidden = false;
   applyAccessPolicy();
-  switchView(isOwner() ? "orders" : (hasPermission("employee_view") ? "employees" : hasPermission("after_sales") ? "after-sales" : hasPermission("alteration_view") ? "alterations" : "records-male"));
+  switchView(initialAdminView());
 }
 (async () => {
   try {

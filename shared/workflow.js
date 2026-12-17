@@ -59,6 +59,13 @@ function seedStore() {
         permissions: ["dashboard_view", "employee_view", "after_sales", "alteration_view", "alteration_process", "alteration_anomaly", "alteration_export"],
         updated_at: "",
       },
+      {
+        id: "ROLE_SALES",
+        name: "銷售",
+        status: "enabled",
+        permissions: ["client_manage", "client_category_manage"],
+        updated_at: "",
+      },
     ],
     subaccounts: [],
     appointmentSlots: [
@@ -119,6 +126,12 @@ function normalize(store) {
   store.orders = (store.orders || []).map(order => ({ ...order, registration_token: order.registration_token || registrationToken(order.order_id) }));
   const defaultRoles = seedStore().roles;
   store.roles = Array.isArray(store.roles) && store.roles.length ? store.roles : defaultRoles;
+  if (!store.salesRoleInitialized) {
+    if (!store.roles.some(role => role.id === "ROLE_SALES" || ["銷售", "销售"].includes(role.name))) {
+      store.roles.push(defaultRoles.find(role => role.id === "ROLE_SALES"));
+    }
+    store.salesRoleInitialized = true;
+  }
   store.roles = store.roles.map(role => ({
     ...role,
     id: role.id || `ROLE_${Math.random().toString(36).slice(2, 8).toUpperCase()}`,

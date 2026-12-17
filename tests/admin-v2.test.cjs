@@ -20,7 +20,7 @@ test('A01–03: permanent identity, order snapshots and cross-company numbers', 
   assert.notEqual(p.id, q.id);
   assert.equal(M.attach(winter, q), false);
   const original = p.unit;
-  M.transfer(c, p, c.org[3], 'admin');
+  M.transfer(c, p, c.org[1], 'admin');
   assert.notEqual(p.unit, original);
   for (const { member } of links) {
     assert.equal(member.unit, original);
@@ -30,7 +30,7 @@ test('A01–03: permanent identity, order snapshots and cross-company numbers', 
   assert.equal(M.classify(db, c, winter, { ...p, unit: original }).status, '衝突');
   const draft = { client: c.id, people: [] };
   const n = db.staff.length;
-  M.enroll(db, c, draft, { no: p.no, name: p.name, gender: p.gender, unit: p.unit, dept: p.dept });
+  M.enroll(db, c, draft, { no: p.no, name: p.name, gender: p.gender, unit: p.unit });
   assert.equal(db.staff.length, n);
   assert.equal(draft.people[0].unit, p.unit);
 });
@@ -271,7 +271,7 @@ test('former multi-item selections split once without replacing employee measure
   );
 });
 
-test('customer profiles keep legacy IDs and support custom categories and regions', () => {
+test('customer profiles keep legacy IDs and only accept existing category pairs and fixed regions', () => {
   const db = M.seed();
   const legacy = { id: 'CUSTOM', name: '原客戶', active: false, org: [] };
   db.clients.push(legacy);
@@ -291,16 +291,24 @@ test('customer profiles keep legacy IDs and support custom categories and region
   assert.notEqual(c.id, c.code);
   assert.throws(() => M.editClient(db, null, { ...values, code: 'school_1' }, []), /代號已存在/);
   const beforeId = legacy.id;
-  M.editClient(
-    db,
-    legacy,
-    { ...values, code: 'CUSTOM2', category: '社團', subcategory: '校友會', region: '新加坡' },
-    [],
+  assert.deepEqual(M.regions, ['澳門', '香港', '內地', '台灣', '海外']);
+  const draft = { ...values, code: 'CUSTOM2', category: '社團', subcategory: '校友會', region: '海外' };
+  assert.throws(() => M.editClient(db, legacy, { ...values, code: 'CUSTOM2', region: '新加坡' }, []), /地區/);
+  assert.throws(() => M.editClient(db, legacy, draft, []), /分類/);
+  assert.throws(() => M.editClient(db, legacy, { ...draft, category: '學校', subcategory: '中國銀行' }, []), /分類/);
+  assert.equal(
+    db.clientCategories.some((pair) => pair.category === '社團'),
+    false,
   );
+  M.editCategories(db, [
+    ...db.clientCategories.map((pair, origin) => ({ ...pair, origin })),
+    { category: '社團', subcategory: '校友會' },
+  ]);
+  M.editClient(db, legacy, draft, []);
   M.prepareClients(db);
   assert.equal(legacy.id, beforeId);
   assert.equal(legacy.active, false);
-  assert.equal(legacy.region, '新加坡');
+  assert.equal(legacy.region, '海外');
   assert.equal(db.clientCategories.filter((p) => p.subcategory === '校友會').length, 1);
 });
 
@@ -334,27 +342,49 @@ test('bulk org editing is atomic and preserves order staff snapshots and transfe
     p = db.staff[0];
   const original = M.clone(db);
   const rows = c.org.map((g, origin) => ({ ...g, origin }));
-  const additions = M.orgRows([['单位', '部门'], ['新分行 ', '行政部'], [], ['新分行', '營運部']]);
-  assert.throws(
-    () =>
-      M.orgRows([
-        ['單位', '部門'],
-        ['辦公室', ''],
-      ]),
-    /第 2 行/,
-  );
-  assert.throws(() => M.orgRows([['a', 'b', 'c']]), /兩欄/);
+  const additions = M.orgRows([['单位'], ['新分行 '], [], ['西分行']]);
+  assert.deepEqual(additions, [{ unit: '新分行' }, { unit: '西分行' }]);
+  assert.throws(() => M.orgRows([['單位名稱'], ['新分行', '行政部']]), /第 2 行/);
+  assert.throws(() => M.orgRows([['單位']]), /單位名稱/);
   assert.throws(() => M.editClient(db, c, c, [...rows, rows[1]]), /重複/);
   assert.throws(() => M.editClient(db, c, c, rows.slice(1)), /仍有員工/);
   assert.deepEqual(db, original);
   for (const r of rows) if (r.unit === p.unit) r.unit = '南灣總行';
   M.editClient(db, c, { ...c, code: 'NEW_BANK' }, [...additions, ...rows.reverse()]);
-  assert.equal(c.org.length, 11);
+  assert.equal(c.org.length, 5);
   assert.equal(c.id, original.clients[0].id);
   assert.equal(p.unit, '南灣總行');
   assert.deepEqual(p.moves, []);
-  assert.equal(db.staff[3].unit, original.staff[3].unit);
+  assert.equal(db.staff[3].unit, '南灣總行');
+  assert.equal(db.staff[1].unit, original.staff[1].unit);
   assert.deepEqual(db.orders, original.orders);
   assert.equal(M.members(db, p).length, 2);
   assert.equal(M.classify(db, c, null, { ...p, no: 'NEW', ...additions[0] }).status, '新增');
+});
+
+test('old branch departments collapse to one unit without rewriting signed order snapshots', () => {
+  const db = M.seed(),
+    c = db.clients[0],
+    p = db.staff[0],
+    order = db.orders[0];
+  c.org = [
+    { unit: '南灣分行', dept: '行政部' },
+    { unit: '南灣分行', dept: '營運部' },
+    { unit: '北區分行', dept: '行政部' },
+    { unit: '氹仔分行', dept: '行政部' },
+  ];
+  c.region = '澳门';
+  p.dept = '行政部';
+  order.people[0].dept = '行政部';
+  const snapshots = M.clone(db.orders);
+  M.prepareClients(db);
+  M.prepareClients(db);
+  assert.deepEqual(c.org, [{ unit: '南灣分行' }, { unit: '北區分行' }, { unit: '氹仔分行' }]);
+  assert.equal(c.region, '澳門');
+  assert.equal(c.previousOrg.length, 4);
+  assert.equal(M.classify(db, c, order, { name: p.name, gender: p.gender, no: p.no, unit: p.unit }).status, '重複');
+  assert.throws(() => M.transfer(c, p, c.org[0], 'admin'), /不同單位/);
+  M.transfer(c, p, c.org[1], 'admin');
+  assert.equal(p.unit, '北區分行');
+  assert.deepEqual(db.orders, snapshots);
 });
