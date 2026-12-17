@@ -24,6 +24,64 @@ const OrderModel = (() => {
   };
   const regions = Object.freeze(['澳門', '香港', '內地', '台灣', '海外']);
   const sameCategory = (a, b) => a.category === b.category && a.subcategory === b.subcategory;
+  // Page permissions remain independent of the companies assigned to an account.
+  function clientScope(clients, user, accounts) {
+    if (user?.role === 'owner') return null;
+    if (!user?.id || !accounts.some((a) => a.id === user.id && a.status === 'enabled')) return new Set();
+    return new Set(
+      clients
+        .filter((c) => c.id && Array.isArray(c.maintainerIds) && c.maintainerIds.includes(user.id))
+        .map((c) => c.id),
+    );
+  }
+
+  // Legacy dialogs edit a store and then save it. Keep hidden rows out of that view
+  // and restore them in their original positions on write, including after a deletion.
+  function businessView(store, scope) {
+    const assigned = (o) => scope.has(o.client_id);
+    const numbers = new Set(
+      store.orders
+        .filter(assigned)
+        .map((o) => o.order_id)
+        .filter(Boolean),
+    );
+    // A legacy row only carries the order number. Never attribute an ambiguous number.
+    for (const o of store.orders) if (!assigned(o)) numbers.delete(o.order_id);
+    const linked = (row) => numbers.has(row.order_id);
+    const slots = new Set((store.appointmentSlots || []).filter(linked).map((s) => s.id));
+    const filters = {
+      orders: assigned,
+      employees: linked,
+      measurements: (r) => !!r.employee && linked(r.employee),
+      afterSales: linked,
+      alterationTasks: linked,
+      appointmentSlots: linked,
+      appointments: (r) => slots.has(r.slot_id) && (!r.order_id || linked(r)),
+    };
+    const view = { ...store };
+    for (const [key, allowed] of Object.entries(filters)) view[key] = (store[key] || []).filter(allowed);
+    function complete() {
+      const result = { ...view };
+      for (const [key, allowed] of Object.entries(filters)) {
+        const rows = store[key] || [];
+        // Only the appointment editor replaces whole rows. Other dialogs update
+        // objects in place, and historic imports can reuse IDs across orders.
+        const id = (row) => (key === 'appointmentSlots' ? row.id : row);
+        const updates = new Map(view[key].map((row) => [id(row), row]));
+        const kept = [];
+        for (const row of rows) {
+          if (!allowed(row)) kept.push(row);
+          else if (updates.has(id(row))) kept.push(updates.get(id(row)));
+          updates.delete(id(row));
+        }
+        const added = [...updates.values()].filter(allowed);
+        result[key] = ['afterSales', 'alterationTasks'].includes(key) ? [...added, ...kept] : [...kept, ...added];
+      }
+      return result;
+    }
+    return { view, complete };
+  }
+
   function prepareClients(db) {
     const aliases = new Map([
       ['澳门', '澳門'],
@@ -44,6 +102,7 @@ const OrderModel = (() => {
       c.region ??= region || '';
       c.region = aliases.get(c.region) || c.region;
       c.remark ??= '';
+      if (!Array.isArray(c.maintainerIds)) c.maintainerIds = [];
       // Preserve the old directory for reference. Current membership uses the unit only.
       if (c.org.some((g) => 'dept' in g)) {
         c.previousOrg ??= c.org;
@@ -120,7 +179,7 @@ const OrderModel = (() => {
     }
     // Validate all rows before changing the current directory. Order snapshots stay untouched.
     for (const [p, g] of changes) Object.assign(p, g);
-    const record = current || { id: id('CLIENT'), active: true };
+    const record = current || { id: id('CLIENT'), active: true, maintainerIds: [] };
     Object.assign(record, profile, { org });
     if (!current) db.clients.unshift(record);
     return record;
@@ -583,6 +642,8 @@ const OrderModel = (() => {
   }
   return {
     regions,
+    clientScope,
+    businessView,
     prepareClients,
     editCategories,
     editClient,

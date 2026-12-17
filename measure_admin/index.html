@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>MC 量體管理後台</title>
     <link rel="stylesheet" href="./styles.css?v=20261031-qc-flow" />
-    <link rel="stylesheet" href="./v2/theme.css?v=20261217-directory" />
+    <link rel="stylesheet" href="./v2/theme.css?v=20261217-maintainers" />
   </head>
   <body>
     <section class="login-view" id="login-view">
@@ -43,7 +43,7 @@
           <span class="nav-section">客戶與員工</span>
           <button type="button" data-view="companies" data-permission="client_manage">企業客戶</button>
           <button type="button" data-view="categories" data-permission="client_category_manage">客戶分類</button>
-          <button type="button" data-view="staff" data-owner-only>員工檔案</button>
+          <button type="button" data-view="staff" data-permission="employee_view">員工檔案</button>
           <span class="nav-section">原有業務</span>
           <button class="is-active" type="button" data-view="dashboard" data-permission="dashboard_view">總覽</button>
           <button type="button" data-view="after-sales" data-permission="after_sales">售後管理</button>
@@ -590,12 +590,12 @@
     </dialog>
     <dialog id="catalog-dialog" aria-labelledby="catalog-title" class="catalog-dialog"></dialog>
     <script src="../shared/workflow.js?v=20261217-sales"></script>
-    <script src="./app.js?v=20261217-directory"></script>
+    <script src="../shared/order-garments.js"></script>
+    <script src="./v2/model.js?v=20261217-maintainers"></script>
+    <script src="./app.js?v=20261217-maintainers"></script>
     <script src="./status-import.js?v=20261008-status-import"></script>
     <script src="./catalog.js?v=20261216-config"></script>
     <script src="./v2/vendor/qrcode.js"></script>
-    <script src="../shared/order-garments.js"></script>
-    <script src="./v2/model.js?v=20261217-directory"></script>
-    <script src="./v2/admin.js?v=20261217-directory"></script>
+    <script src="./v2/admin.js?v=20261217-maintainers"></script>
   </body>
 </html>

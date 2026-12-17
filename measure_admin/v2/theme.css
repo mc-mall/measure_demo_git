@@ -1074,3 +1074,39 @@ dialog.v2.client-editor {
     grid-template-columns: 1fr;
   }
 }
+
+.v2 .maintainers {
+  border-top: 1px solid var(--separator);
+  padding-top: 16px;
+}
+.v2 .maintainers input[type='search'] {
+  width: min(240px, 42vw);
+}
+.v2 .maintainer-list {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 8px;
+  max-height: 204px;
+  overflow-y: auto;
+}
+.v2 .maintainer-list .tick {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--field-radius);
+  overflow-wrap: anywhere;
+}
+.v2 .maintainer-list [hidden] {
+  display: none;
+}
+.v2 .maintainer-list .tick:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.v2 .maintainer-list .tick:has(:disabled) {
+  color: var(--subtle);
+  cursor: default;
+}
+.v2 .maintainer-list input {
+  flex-shrink: 0;
+}

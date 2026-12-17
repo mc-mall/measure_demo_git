@@ -133,19 +133,21 @@ function accountRoleIds(account) {
   return account?.role_id ? [account.role_id] : [];
 }
 
-function rolesForAccount(account, store = loadStore()) {
+function rolesForAccount(account, store = loadFullStore()) {
   const roleIds = new Set(accountRoleIds(account));
   return (store.roles || []).filter((role) => roleIds.has(role.id));
 }
 
-function effectivePermissions(user = currentUser, store = loadStore()) {
+function effectivePermissions(user = currentUser, store = loadFullStore()) {
   if (!user) return [];
   if (user.role === "owner") return allRolePermissionKeys;
-  const roles = rolesForAccount(user, store);
-  const hasRoleBinding = accountRoleIds(user).length > 0;
+  const account = store.subaccounts?.find(item => item.id === user.id);
+  if (!account || account.status !== "enabled") return [];
+  const roles = rolesForAccount(account, store);
+  const hasRoleBinding = accountRoleIds(account).length > 0;
   const enabledRoles = roles.filter((role) => role.status === "enabled");
   if (hasRoleBinding && !enabledRoles.length) return [];
-  const permissions = [...new Set(hasRoleBinding ? enabledRoles.flatMap((role) => role.permissions || []) : (user.permissions || []))];
+  const permissions = [...new Set(hasRoleBinding ? enabledRoles.flatMap((role) => role.permissions || []) : (account.permissions || []))];
   // Keep accounts created before role management usable during migration.
   if (permissions.includes("employee_view")) permissions.push("record_view_male", "record_view_female");
   return [...new Set(permissions)];
@@ -169,7 +171,38 @@ function accessibleMeasurements(store = loadStore()) {
   return store.measurements.filter((record) => allowed.has(record.employee?.order_id));
 }
 
+// Both order lists and secondary entry points (exports, appointments and service
+// dialogs) read the same account-specific view of the shared prototype data.
+const completeStores = new WeakMap();
+let directorySnapshot;
+let clientDirectory = [];
+function readClientDirectory() {
+  const raw = localStorage.getItem(OrderModel.key);
+  if (raw !== directorySnapshot) {
+    directorySnapshot = raw;
+    try {
+      const clients = JSON.parse(raw || "{}").clients;
+      clientDirectory = Array.isArray(clients) ? clients : [];
+    } catch {
+      clientDirectory = [];
+    }
+  }
+  return clientDirectory;
+}
+
+function assignedClients(store = loadFullStore()) {
+  return OrderModel.clientScope(readClientDirectory(), currentUser, store.subaccounts || []);
+}
+
 function loadStore() {
+  const store = loadFullStore();
+  if (isOwner()) return store;
+  const { view, complete } = OrderModel.businessView(store, assignedClients(store));
+  completeStores.set(view, complete);
+  return view;
+}
+
+function loadFullStore() {
   if (remoteMode) return storeCache;
   const raw = localStorage.getItem(adminStoreKey);
   if (!raw) {
@@ -197,6 +230,8 @@ function loadStore() {
 }
 
 function saveStore(store) {
+  const complete = completeStores.get(store);
+  if (complete) store = complete();
   storeCache = store;
   if (remoteMode) {
     fetch("/api/admin/state", {
@@ -261,7 +296,8 @@ function applyAccessPolicy() {
   const userBox = document.getElementById("current-user");
   userBox.hidden = !currentUser;
   document.getElementById("current-user-name").textContent = currentUser?.name || currentUser?.username || "";
-  const roleName = isOwner() ? "主賬號 · 全部權限" : (rolesForAccount(currentUser).map((role) => role.name).join("、") || "子賬號 · 舊權限");
+  const account = !isOwner() && loadFullStore().subaccounts.find(a => a.id === currentUser?.id);
+  const roleName = isOwner() ? "主賬號 · 全部權限" : (rolesForAccount(account).map((role) => role.name).join("、") || "子賬號 · 舊權限");
   document.getElementById("current-user-role").textContent = roleName;
   userBox.dataset.initial = isOwner() ? "管" : (currentUser?.name || currentUser?.username || "").slice(0, 1);
   document.querySelectorAll(".nav-section").forEach(heading => {
@@ -346,15 +382,17 @@ function renderOrders() {
   const clients = new Map((window.orderAdmin?.clients() || []).map(c => [c.id, c.name]));
   orderClientFilter.innerHTML = orderClientOptions("全部企業客戶", orderClientFilter.value);
   const orders = loadStore().orders.filter(item => !orderClientFilter.value || item.client_id === orderClientFilter.value);
+  const canReadRoster = hasPermission("employee_view");
   const rows = orders.map(item => {
     const number = escapeHtml(item.order_id);
     const id = escapeHtml(item.id);
     const signatures = `<button type="button" data-open-signatures="${number}">簽字明細</button>`;
+    const roster = canReadRoster && clients.has(item.client_id) ? `<button type="button" data-order-roster="${id}">員工名單</button>` : "";
     const actions = isOwner() ? `
-      ${clients.has(item.client_id) ? `<button type="button" data-order-roster="${id}">員工名單</button>` : ""}
+      ${roster}
       <button type="button" data-order-progress="${number}">變更訂單進度</button>
       ${signatures}
-      <button type="button" data-edit-order="${id}">修改</button>` : signatures;
+      <button type="button" data-edit-order="${id}">修改</button>` : roster + signatures;
     return `<tr>
       <td>${number}<br>${escapeHtml(item.company_name)}</td>
       <td>${escapeHtml(clients.get(item.client_id) || "未關聯")}</td>
@@ -414,6 +452,7 @@ function renderSignatureDetails() {
 }
 
 function openSignatureDetails(orderId) {
+  if (!hasPermission("order_view") || !accessibleOrders().some(order => order.order_id === orderId)) return;
   signatureDetailState.orderId = orderId;
   signatureDetailState.page = 1;
   document.getElementById("signature-filter-name").value = "";
@@ -2425,7 +2464,7 @@ async function exportRecords(forcedGender = "", panel = document) {
 document.getElementById("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const data = Object.fromEntries(new FormData(event.currentTarget));
-  const store = loadStore();
+  const store = loadFullStore();
   const account = (store.subaccounts || []).find((item) => item.username.toLowerCase() === data.username.trim().toLowerCase());
   const error = document.getElementById("login-error");
   if (account) {
@@ -2455,7 +2494,7 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
   error.hidden = true;
   document.getElementById("login-view").hidden = true;
   document.getElementById("admin-shell").hidden = false;
-  event.currentTarget.reset();
+  document.getElementById("login-form").reset();
   applyAccessPolicy();
   switchView(initialAdminView());
   renderAll();
@@ -2464,8 +2503,8 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
 document.getElementById("logout").addEventListener("click", () => {
   localStorage.removeItem(adminSessionKey);
   currentUser = null;
-  document.getElementById("login-view").hidden = false;
-  document.getElementById("admin-shell").hidden = true;
+  // Clear previously rendered dialogs, filters and in-memory selections on account changes.
+  location.reload();
 });
 
 navButtons.forEach((button) => {
@@ -3104,7 +3143,7 @@ document.body.addEventListener("click", (event) => {
   if (button.dataset.openEditor) openEntityDialog(button.dataset.openEditor);
   if (button.dataset.editTailor) openEntityDialog("tailor", store.tailors.find((item) => item.id === button.dataset.editTailor));
   if (button.dataset.deleteTailor) removeItem("tailors", button.dataset.deleteTailor);
-  if (button.dataset.orderRoster && isOwner()) window.orderAdmin.roster(button.dataset.orderRoster);
+  if (button.dataset.orderRoster) window.orderAdmin.roster(button.dataset.orderRoster);
   if (button.dataset.editOrder) openEntityDialog("order", store.orders.find((item) => item.id === button.dataset.editOrder));
   if (button.dataset.editEmployee) openEntityDialog("employee", store.employees.find((item) => item.id === button.dataset.editEmployee));
   if (button.dataset.deleteEmployee) removeItem("employees", button.dataset.deleteEmployee);
@@ -3216,7 +3255,7 @@ if (currentUser) {
   } catch (error) {
     showToast(error.message);
   }
-  renderAll();
+  if (currentUser) renderAll();
 })();
 
 function openOrderProgress(orderId) {
@@ -3359,4 +3398,24 @@ document.getElementById("export-after-sales").addEventListener("click", () => {
   const safeCell = value => csvEscape(/^[=+@\-\t\r]/.test(String(value || "")) ? "'" + value : value);
   downloadCsvBlob(new Blob(["\ufeff" + rows.map(row => row.map(safeCell).join(",")).join("\r\n")], {type: "text/csv;charset=utf-8"}), "售後明細.csv");
 });
-window.addEventListener("storage", event => { if (event.key === adminStoreKey && currentUser) renderAll(); });
+window.addEventListener("storage", event => {
+  if (!currentUser) return;
+  if (event.key === adminSessionKey || event.key === null) {
+    location.reload();
+    return;
+  }
+  if (!isOwner() && event.key === OrderModel.key) {
+    location.reload();
+    return;
+  }
+  if (event.key !== adminStoreKey) return;
+  if (!isOwner()) {
+    const previous = JSON.parse(event.oldValue || "{}");
+    const next = JSON.parse(event.newValue || "{}");
+    if (["orders", "roles", "subaccounts"].some(key => JSON.stringify(previous[key]) !== JSON.stringify(next[key]))) {
+      location.reload();
+      return;
+    }
+  }
+  renderAll();
+});

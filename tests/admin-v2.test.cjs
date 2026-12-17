@@ -388,3 +388,89 @@ test('old branch departments collapse to one unit without rewriting signed order
   assert.equal(p.unit, '北區分行');
   assert.deepEqual(db.orders, snapshots);
 });
+
+test('maintainers are assigned by stable account id per company, never by name or category', () => {
+  const db = M.seed();
+  const [bank, group, school] = db.clients;
+  delete school.maintainerIds;
+  bank.maintainerIds = ['A', 'B'];
+  group.maintainerIds = ['B'];
+  M.prepareClients(db);
+  assert.deepEqual(school.maintainerIds, []);
+  const accounts = ['A', 'B', 'C'].map((id) => ({ id, name: '同名', status: 'enabled' }));
+  const scope = (id) => [...M.clientScope(db.clients, { id, role: 'subaccount' }, accounts)];
+  assert.equal(M.clientScope(db.clients, { role: 'owner' }, accounts), null);
+  assert.deepEqual(scope('A'), [bank.id]);
+  assert.deepEqual(scope('B'), [bank.id, group.id]);
+  assert.deepEqual(scope('C'), []);
+  M.editClient(
+    db,
+    bank,
+    { ...bank, code: 'NEW', maintainerIds: ['C'] },
+    bank.org.map((row, origin) => ({ ...row, origin })),
+  );
+  assert.deepEqual(scope('A'), [bank.id]);
+  assert.deepEqual(scope('C'), []);
+  bank.maintainerIds = ['B'];
+  assert.deepEqual(scope('A'), []);
+  accounts[1].status = 'disabled';
+  assert.deepEqual(scope('B'), []);
+  accounts.splice(1, 1);
+  assert.deepEqual(scope('B'), []);
+});
+
+test('shared admin data follows order ownership even for identical employee numbers and unlinked orders', () => {
+  const orders = [{ order_id: '1', client_id: 'B' }, { order_id: '2', client_id: 'A' }, { order_id: '3' }];
+  const employees = orders.map(({ order_id }) => ({ id: 'E' + order_id, order_id, employee_id: '001' }));
+  const store = {
+    orders,
+    employees,
+    measurements: employees.map((employee) => ({ measurement_id: 'M' + employee.id, employee })),
+    appointmentSlots: orders.map(({ order_id }) => ({ id: 'S' + order_id, order_id })),
+    appointments: [{ slot_id: 'S1' }, { slot_id: 'S2' }, { slot_id: 'S2', order_id: '1' }],
+    afterSales: employees.map((e) => ({ ...e })),
+    alterationTasks: employees.map((e) => ({ ...e })),
+  };
+  const { view, complete } = M.businessView(store, new Set(['A']));
+  for (const key of ['orders', 'employees', 'afterSales', 'alterationTasks', 'appointmentSlots']) {
+    assert.deepEqual(
+      view[key].map((row) => row.order_id),
+      ['2'],
+    );
+  }
+  assert.deepEqual(
+    view.measurements.map((row) => row.measurement_id),
+    ['ME2'],
+  );
+  assert.deepEqual(view.appointments, [{ slot_id: 'S2' }]);
+  const before = M.clone(store);
+  view.measurements[0].followup_note = 'done';
+  view.appointmentSlots.splice(0, 1);
+  view.alterationTasks.unshift({ id: 'new', order_id: '2' });
+  const saved = complete();
+  before.measurements[1].followup_note = 'done';
+  before.appointmentSlots.splice(1, 1);
+  before.alterationTasks.unshift({ id: 'new', order_id: '2' });
+  assert.deepEqual(saved, before);
+  const empty = M.businessView(saved, new Set());
+  for (const key of Object.keys(store)) assert.deepEqual(empty.view[key], []);
+  assert.deepEqual(empty.complete(), saved);
+});
+
+test('ambiguous legacy order numbers do not expose employees or measurements', () => {
+  const employee = { order_id: 'DUP', employee_id: '001' };
+  const { view } = M.businessView(
+    {
+      orders: [
+        { order_id: 'DUP', client_id: 'A' },
+        { order_id: 'DUP', client_id: 'B' },
+      ],
+      employees: [employee],
+      measurements: [{ employee }],
+    },
+    new Set(['A']),
+  );
+  assert.deepEqual(view.orders, [{ order_id: 'DUP', client_id: 'A' }]);
+  assert.deepEqual(view.employees, []);
+  assert.deepEqual(view.measurements, []);
+});

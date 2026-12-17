@@ -57,10 +57,14 @@ window.orderAdmin = (() => {
   const client = (id) => byId(db.clients, id);
   const person = (m) => byId(db.staff, m.person);
   const current = () => client(order.client);
-  const writable = () => current().active && order.state !== '已完成';
+  const writable = () => isOwner() && current().active && order.state !== '已完成';
   const operator = () => currentUser.username;
-  function canManage(name) {
+  let scope;
+  const canRead = (id) => isOwner() || scope?.has(id);
+  function canOpen(name) {
     if (isOwner()) return true;
+    if (name === 'staff') return hasPermission('employee_view');
+    if (name === 'orders') return hasPermission('order_view');
     if (name === 'companies') return hasPermission('client_manage');
     if (name === 'categories') return hasPermission('client_category_manage');
     return false;
@@ -69,7 +73,9 @@ window.orderAdmin = (() => {
     raw = localStorage.getItem(M.key);
     db = raw ? JSON.parse(raw) : M.seed();
     if (raw) M.prepareClients(db);
-    const store = loadStore();
+    // Link and persist the complete directory. Apply the account scope only when reading it.
+    const store = loadFullStore();
+    scope = M.clientScope(db.clients, currentUser, store.subaccounts || []);
     const firstLink = !store.archiveOrdersLinked;
     M.linkOrders(db, store, catalogGoods());
     const next = JSON.stringify(db);
@@ -78,7 +84,8 @@ window.orderAdmin = (() => {
     if (firstLink) saveStore(store);
   }
   function save(note = '已保存') {
-    if (!canManage(view) || raw !== localStorage.getItem(M.key)) throw Error('其他視窗已更新資料，請重新載入頁面');
+    if (!isOwner() && !['companies', 'categories'].includes(view)) return;
+    if (!canOpen(view) || raw !== localStorage.getItem(M.key)) throw Error('其他視窗已更新資料，請重新載入頁面');
     const next = JSON.stringify(db);
     try {
       localStorage.setItem(M.key, next);
@@ -112,7 +119,7 @@ window.orderAdmin = (() => {
       pending.delete(k);
       b.onclick = (ev) => {
         ev.stopPropagation();
-        if (scope === view && canManage(scope)) fn(b);
+        if (scope === view && canOpen(scope)) fn(b);
       };
     }
   }
@@ -175,7 +182,7 @@ window.orderAdmin = (() => {
     d.onclose = () => d.remove();
     $('form', d).onsubmit = async (ev) => {
       ev.preventDefault();
-      if (!submit || scope !== view || !canManage(scope)) return;
+      if (!submit || scope !== view || !canOpen(scope)) return;
       const data = new FormData(ev.target),
         v = Object.fromEntries([...data].map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x]));
       const missing = all('[required]:enabled', d).find((el) => !el.value.trim());
@@ -208,7 +215,7 @@ window.orderAdmin = (() => {
     $('.admin-shell').classList.toggle('modern', modern);
     view = name;
     if (!modern && name !== 'orders') return;
-    if (canManage(name)) load();
+    if (canOpen(name)) load();
     else if (modern) return;
     order = null;
     if (name === 'orders') {
@@ -229,6 +236,7 @@ window.orderAdmin = (() => {
     window.scrollTo(0, 0);
   }
   function detail(o, t = '員工名單') {
+    if (!o || !canRead(o.client) || !canOpen('orders') || !canOpen('staff')) return;
     order = o;
     tab = t;
     $('#order-list').hidden = true;
@@ -244,7 +252,7 @@ window.orderAdmin = (() => {
     `<div class="search">${icon('search')}${input('q', filter.q, `type="search" aria-label="${hint}" placeholder="${hint}" data-filter`)}</div>`;
   const dropdown = (name, label, list) =>
     select(name, [['', label], ...list], filter[name], `aria-label="${label}" data-filter`);
-  const clients = () => db.clients.map((c) => [c.id, c.name + ' · ' + c.code]);
+  const clients = () => db.clients.filter((c) => canRead(c.id)).map((c) => [c.id, c.name + ' · ' + c.code]);
   const tools = (...items) => `<div class="tools">${items.join('')}</div>`;
   function list(heads, items, format, empty) {
     const size = 10,
@@ -260,7 +268,7 @@ window.orderAdmin = (() => {
     );
   }
   function render() {
-    if (!root || !canManage(view) || (view === 'orders' && !order)) return;
+    if (!root || !canOpen(view) || (view === 'orders' && !order)) return;
     const content = order
       ? orderPage()
       : { staff: staffPage, companies, categories: categoriesPage, goods: goodsPage }[view]();
@@ -318,13 +326,20 @@ window.orderAdmin = (() => {
 
   function companies() {
     const showOrders = hasPermission('order_view');
-    const countLink = (count, allowed, action) => (allowed ? button(count, action) : count);
+    const showStaff = hasPermission('employee_view');
+    const accounts = loadStore().subaccounts || [];
+    const maintainers = (c) =>
+      accounts
+        .filter((a) => c.maintainerIds.includes(a.id))
+        .map((a) => a.name || a.username)
+        .join('、');
+    const countLink = (count, allowed, action) => (allowed ? button(count, action) : '—');
     const clients = db.clients.filter(
       (c) =>
         (!filter.category || c.category === filter.category) &&
         (!filter.subcategory || c.subcategory === filter.subcategory) &&
         (!filter.region || c.region === filter.region) &&
-        matches(c.name, c.code, c.category, c.subcategory, c.region, c.remark, ...c.org.map(orgText)),
+        matches(c.name, c.code, c.category, c.subcategory, c.region, c.remark, maintainers(c), ...c.org.map(orgText)),
     );
     return (
       title(
@@ -333,14 +348,14 @@ window.orderAdmin = (() => {
       ) +
       box(
         tools(
-          search('搜尋名稱、代號或單位'),
+          search('搜尋名稱、代號、單位或維護人'),
           dropdown('category', '全部一級分類', categories()),
           dropdown('subcategory', '全部二級分類', subcategories(filter.category)),
           dropdown('region', '全部地區', M.regions),
           button('重設', reset, 'quiet'),
         ) +
           list(
-            ['客戶名稱 / 代號', '客戶分類', '所在地區', '單位', '員工', '訂單', '備註', '狀態', '操作'],
+            ['客戶名稱 / 代號', '客戶分類', '所在地區', '維護人', '單位', '員工', '訂單', '備註', '狀態', '操作'],
             clients,
             (c) => [
               button(c.name, () => companyEditor(c), 'name') + `<small>${e(c.code)}</small>`,
@@ -348,13 +363,16 @@ window.orderAdmin = (() => {
                 ? `<span class="category-path">${e(c.category)} <span> / </span> ${e(c.subcategory)}</span>`
                 : '未分類',
               e(c.region || '—'),
+              maintainers(c)
+                ? `<span class="client-remark" title="${e(maintainers(c))}">${e(maintainers(c))}</span>`
+                : '<small>未指派</small>',
               button(c.org.length + ' 個', () => companyEditor(c, true)),
-              countLink(db.staff.filter((p) => p.client === c.id).length + ' 人', isOwner(), () => {
+              countLink(db.staff.filter((p) => p.client === c.id).length + ' 人', showStaff && canRead(c.id), () => {
                 switchView('staff');
                 filter.client = c.id;
                 render();
               }),
-              countLink(db.orders.filter((o) => o.client === c.id).length + ' 單', showOrders, () => {
+              countLink(db.orders.filter((o) => o.client === c.id).length + ' 單', showOrders && canRead(c.id), () => {
                 switchView('orders');
                 orderClientFilter.value = c.id;
                 renderOrders();
@@ -491,15 +509,44 @@ window.orderAdmin = (() => {
       ...(parent ? subcategories(parent) : []),
     ];
     const directory = c?.org || [];
+    const showStaff = isOwner() || (canRead(c?.id) && hasPermission('employee_view'));
+    const accounts = loadStore().subaccounts || [];
+    const assigned = (a) => c?.maintainerIds.includes(a.id);
+    const choices = accounts
+      .map(
+        (a) => `<label class="tick">
+      <input type="checkbox" name="maintainer" value="${e(a.id)}" ${assigned(a) ? 'checked' : ''} ${a.status !== 'enabled' && !assigned(a) ? 'disabled' : ''}>
+      <span>${e(a.name)} <small>${e(a.username)}${a.status === 'enabled' ? '' : ' · 已停用'}</small></span>
+    </label>`,
+      )
+      .join('');
+    const maintainers = isOwner()
+      ? `<div class="maintainers" role="group" aria-labelledby="maintainer-title">
+          ${bar(
+            row('<h3 id="maintainer-title">維護人</h3>', '<small id="maintainer-count" aria-live="polite"></small>'),
+            accounts.length > 6 ? '<input type="search" placeholder="搜尋姓名或賬號" aria-label="搜尋維護人">' : '',
+          )}
+          <small>可多選。子賬號須同時獲指派及具備相應角色權限，才可查看此企業的訂單、員工及量體記錄。</small>
+          ${choices ? `<div class="maintainer-list">${choices}<small hidden role="status">找不到符合的子賬號</small></div>` : '<p>尚無子賬號，請先到「子賬號管理」新增。</p>'}
+        </div>`
+      : field(
+          '維護人',
+          e(
+            accounts
+              .filter(assigned)
+              .map((a) => a.name)
+              .join('、') || '未指派',
+          ),
+        );
     const companyPeople = c ? db.staff.filter((p) => p.client === c.id) : [];
     const line = (v = {}, origin = -1) => {
       const count = companyPeople.filter((p) => p.unit === v.unit).length;
       return `<tr data-origin="${origin}">
         <td><input type="checkbox" aria-label="選取單位"></td>
         <td>${input('unit', v.unit, 'required aria-label="單位" placeholder="單位名稱"')}</td>
-        <td>${count} 人</td>
+        <td>${showStaff ? count + ' 人' : '—'}</td>
         <td>${
-          count
+          count && showStaff
             ? '<span title="請先調動員工再移除">—</span>'
             : button('移除', (b) => {
                 b.closest('tr').remove();
@@ -540,6 +587,7 @@ window.orderAdmin = (() => {
         ${field('二級分類', select('subcategory', childOptions(c?.category), c?.subcategory, c?.category ? 'required' : 'required disabled'))}
         ${field('備註（選填）', `<textarea name="remark" rows="1" placeholder="填寫備註">${e(c?.remark)}</textarea>`)}
       </div>` +
+        maintainers +
         '<div class="org-panel">' +
         bar(
           row('<h3>單位</h3>', '<small id="org-total" aria-live="polite"></small>'),
@@ -555,12 +603,18 @@ window.orderAdmin = (() => {
         <tbody>${directory.map(line).join('')}</tbody></table>
         <p id="org-empty">尚未設定單位，可新增一行或批量新增。</p>
       </div></div>`,
-      (v) => {
+      (v, dialog, data) => {
         const rows = entries().map((tr) => ({
           origin: +tr.dataset.origin,
           unit: $('[name=unit]', tr).value,
         }));
-        M.editClient(db, c, v, rows);
+        const record = M.editClient(db, c, v, rows);
+        if (isOwner()) {
+          const selected = new Set(data.getAll('maintainer'));
+          record.maintainerIds = accounts
+            .filter((a) => selected.has(a.id) && (a.status === 'enabled' || assigned(a)))
+            .map((a) => a.id);
+        }
         if (!c || ['category', 'subcategory', 'region'].some((k) => filter[k] && filter[k] !== v[k])) {
           filter = {};
           page = 1;
@@ -571,6 +625,25 @@ window.orderAdmin = (() => {
       true,
     );
     d.classList.add('client-editor');
+    if (isOwner()) {
+      const panel = $('.maintainers', d);
+      panel.onchange = () => {
+        const n = all('[name=maintainer]:checked', panel).length;
+        $('#maintainer-count', panel).textContent = n ? `已選 ${n} 人` : '未指派 · 僅主賬號可查看';
+      };
+      panel.onchange();
+      const query = $('input[type=search]', panel);
+      if (query) {
+        query.onkeydown = (ev) => {
+          if (ev.key === 'Enter') ev.preventDefault();
+        };
+        query.oninput = () => {
+          const term = query.value.trim().toLowerCase();
+          for (const label of all('label', panel)) label.hidden = !label.textContent.toLowerCase().includes(term);
+          $('[role=status]', panel).hidden = !!$('label:not([hidden])', panel);
+        };
+      }
+    }
     const parent = $('[name=category]', d),
       child = $('[name=subcategory]', d);
     parent.onchange = () => {
@@ -670,15 +743,15 @@ window.orderAdmin = (() => {
       c.org.length ? c.org.map((g, i) => [i, orgText(g)]) : [['', '請先在企業檔案新增單位']],
       p ? c.org.findIndex((g) => g.unit === p.unit) : 0,
     );
+  const visibleMemberships = (p) =>
+    M.members(db, p).filter(({ order }) => order.client === p.client && canRead(order.client));
   function staffPage() {
+    const showOrders = canOpen('orders');
     const people = db.staff.filter(
-      (p) => (!filter.client || filter.client === p.client) && matches(p.no, p.name, p.id, p.unit),
+      (p) => canRead(p.client) && (!filter.client || filter.client === p.client) && matches(p.no, p.name, p.id, p.unit),
     );
     return (
-      title(
-        '員工檔案',
-        plus('新增員工', () => addPerson()),
-      ) +
+      title('員工檔案', isOwner() ? plus('新增員工', () => addPerson()) : '') +
       box(
         tools(
           search('搜尋姓名、工號或單位'),
@@ -686,16 +759,16 @@ window.orderAdmin = (() => {
           button('重設', reset, 'quiet'),
         ) +
           list(['姓名 / 工號', '企業', '現單位', '參與訂單', '量身版本', '操作'], people, (p) => {
-            const links = M.members(db, p);
+            const links = visibleMemberships(p);
             return [
               sub(p.name, p.no),
               e(client(p.client).name),
               e(p.unit),
-              links.length,
+              showOrders ? links.length : '—',
               links.reduce((n, x) => n + x.member.versions.length, 0),
               row(
                 button('查看檔案', () => profile(p)),
-                button('調動', () => transfer(p), 'link', '', !client(p.client).active),
+                isOwner() ? button('調動', () => transfer(p), 'link', '', !client(p.client).active) : '',
               ),
             ];
           }),
@@ -703,26 +776,30 @@ window.orderAdmin = (() => {
     );
   }
   function profile(p) {
-    const links = M.members(db, p);
+    if (!canRead(p.client) || !canOpen('staff')) return;
+    const showOrders = canOpen('orders');
+    const links = visibleMemberships(p);
     let d;
     d = modal(
       '員工檔案 · ' + p.name,
       sub(client(p.client).name + ' · ' + p.no + ' · ' + p.gender, '永久 ID · ' + p.id) +
         bar(
           sub('現單位', orgText(p)),
-          button('確認調動', () => transfer(p), 'outline', '', !client(p.client).active),
+          isOwner() ? button('確認調動', () => transfer(p), 'outline', '', !client(p.client).active) : '',
         ) +
         '<h3>參與訂單</h3>' +
         table(
           ['訂單', '當時單位', '擬交付單位', '進度', '量身版本'],
           links.map(({ order: o, member: m }) => [
-            button(o.name, () => {
-              d.close();
-              goOrder(o.id);
-            }),
+            showOrders
+              ? button(o.name, () => {
+                  d.close();
+                  goOrder(o.id);
+                })
+              : '—',
             e(m.unit),
             e(m.delivery),
-            M.stages[m.stage],
+            showOrders ? M.stages[m.stage] : '—',
             row(...m.versions.map((v) => button('V' + v.no, () => viewVersion(v)))) || '—',
           ]),
         ) +
@@ -1062,17 +1139,19 @@ window.orderAdmin = (() => {
           m.person,
         ]),
       ]);
-    const actions = progress
-      ? row(
-          secondary('匯出進度', exportRows, 'down'),
-          edit ? button('導入進度', () => importFile(true), 'primary') : '',
-        )
-      : row(
-          secondary('匯出名單', exportRows, 'down'),
-          edit ? secondary('導入名單', () => importFile()) : '',
-          edit ? secondary('新增員工', () => addPerson(order)) : '',
-          edit ? plus('從檔案加入', pick) : '',
-        );
+    const actions = !isOwner()
+      ? ''
+      : progress
+        ? row(
+            secondary('匯出進度', exportRows, 'down'),
+            edit ? button('導入進度', () => importFile(true), 'primary') : '',
+          )
+        : row(
+            secondary('匯出名單', exportRows, 'down'),
+            edit ? secondary('導入名單', () => importFile()) : '',
+            edit ? secondary('新增員工', () => addPerson(order)) : '',
+            edit ? plus('從檔案加入', pick) : '',
+          );
     return (
       tools(
         search('搜尋姓名、工號或單位'),
@@ -1281,7 +1360,7 @@ window.orderAdmin = (() => {
       tools(
         search('搜尋工號、商品、來源或 SKU'),
         `<strong>共 ${M.count(lines.map((x) => x.l))} 件</strong>`,
-        secondary('匯出明細', exportLines, 'down'),
+        isOwner() ? secondary('匯出明細', exportLines, 'down') : '',
       ) +
       list(['員工', '商品 / SKU', '選擇來源', '規格', '件數', '採用版本', '操作'], lines, ({ m, l, v }) => [
         sub(m.name, person(m).no),
@@ -1295,7 +1374,7 @@ window.orderAdmin = (() => {
     );
   }
   const versions = (p) =>
-    M.members(db, p)
+    visibleMemberships(p)
       .flatMap(({ member }) => member.versions)
       .reverse();
   function versionsPage() {
@@ -1319,12 +1398,18 @@ window.orderAdmin = (() => {
     );
   }
   function viewVersion(v) {
-    const source = versions(byId(db.staff, v.person)).find((x) => x.id === v.source);
+    const p = byId(db.staff, v.person);
+    const sourceOrder = byId(db.orders, v.order);
+    if (!p || !sourceOrder || !canOpen('staff') || !canRead(p.client) || sourceOrder.client !== p.client) return;
+    const source = versions(p).find((x) => x.id === v.source);
+    const showOrders = canOpen('orders');
     modal(
       '量身版本 V' + v.no + ' · ' + byId(db.staff, v.person).name,
-      sub(byId(db.orders, v.order).name + ' · ' + v.date + ' · ' + v.operator, v.id) +
+      sub((showOrders ? sourceOrder.name + ' · ' : '') + v.date + ' · ' + v.operator, v.id) +
         (source
-          ? button('複製自 ' + byId(db.orders, source.order).name + ' V' + source.no, () => viewVersion(source))
+          ? button('複製自 ' + (showOrders ? byId(db.orders, source.order).name + ' ' : '') + 'V' + source.no, () =>
+              viewVersion(source),
+            )
           : '獨立建檔') +
         table(
           ['商品', '版型', '欄位', '基準', '微調', '淨體 / 生產結果'],
@@ -1471,10 +1556,14 @@ window.orderAdmin = (() => {
   return {
     open,
     syncOrders: load,
-    clients: () => db?.clients || JSON.parse(localStorage.getItem(M.key) || '{}').clients || [],
+    clients() {
+      const directory = readClientDirectory();
+      const allowed = assignedClients();
+      return allowed ? directory.filter((c) => allowed.has(c.id)) : directory;
+    },
     hasMembers: (id) => db.orders.some((o) => o.recordId === id && o.people.length),
     roster(id) {
-      if (!isOwner()) return;
+      if (!canOpen('orders') || !canOpen('staff')) return;
       load();
       const selected = db.orders.find((o) => o.recordId === id);
       if (selected) detail(selected);
