@@ -100,12 +100,6 @@ function registrationOrder(orderId) {
   return getClientOrders().find((order) => order.order_id === orderId) || null;
 }
 
-function registrationUrl(order) {
-  const url = new URL("../client/index.html", window.location.href);
-  url.search = new URLSearchParams({ register: "1", order: order.order_id, token: order.registration_token || MeasureWorkflow.registrationToken(order.order_id) }).toString();
-  return url.href;
-}
-
 function renderRegistrationOptions(selectedOrderId = "") {
   const orders = getClientOrders();
   const orderSelect = document.getElementById("registration-order-select");
@@ -119,9 +113,6 @@ function renderRegistrationOptions(selectedOrderId = "") {
 
 function openRegistration(orderId = "") {
   renderRegistrationOptions(orderId);
-  const order = registrationOrder(orderId || document.getElementById("registration-order-select")?.value);
-  const hint = document.getElementById("register-order-hint");
-  hint.textContent = order ? `正在註冊：${order.order_id} / ${order.company_name}` : "請使用後台生成的訂單二維碼進入註冊。";
   switchView("register");
 }
 
@@ -677,7 +668,7 @@ tabs.forEach((tab) => {
 });
 
 document.querySelectorAll("[data-jump]").forEach((button) => {
-  button.addEventListener("click", () => switchView(button.dataset.jump));
+  button.addEventListener("click", () => button.dataset.jump === "register" ? openRegistration() : switchView(button.dataset.jump));
 });
 
 document.getElementById("login-form").addEventListener("submit", (event) => {
@@ -728,7 +719,7 @@ document.getElementById("registration-form").addEventListener("submit", (event) 
   const order = store.orders?.find((item) => item.order_id === orderId);
   const departments = store.departments || [];
   let error = "";
-  if (!order || (order.registration_token && order.registration_token !== new URLSearchParams(window.location.search).get("token") && new URLSearchParams(window.location.search).get("register") === "1")) error = "註冊連結無效，請重新掃描訂單二維碼。";
+  if (!order || (order.registration_token && order.registration_token !== new URLSearchParams(window.location.search).get("token") && new URLSearchParams(window.location.search).get("register") === "1")) error = "註冊連結無效，請從登入頁選擇「新員工註冊」。";
   else if (!employeeId || !name) error = "請填寫員工編號和姓名。";
   else if (!["男", "女"].includes(gender)) error = "請選擇性別。";
   else if (!departments.includes(department)) error = "請選擇後台已配置的部門。";
@@ -744,7 +735,7 @@ document.getElementById("registration-form").addEventListener("submit", (event) 
   store.employees ||= [];
   store.employees.push({
     id: clientUid("E"), employee_id: employeeId, name, gender, height_cm: String(height), weight_kg: String(weight), unit_name: department,
-    phone, email, order_id: orderId, verification_status: "unverified", signature_confirmation: null, registered_at: nowClientText(), registration_source: "employee_qr",
+    phone, email, order_id: orderId, verification_status: "unverified", signature_confirmation: null, registered_at: nowClientText(), registration_source: registrationQuery.get("register") === "1" ? "employee_qr" : "employee_self",
   });
   localStorage.setItem(sharedAdminStoreKey, JSON.stringify(MeasureWorkflow.normalize(store)));
   renderSharedOrderOptions();

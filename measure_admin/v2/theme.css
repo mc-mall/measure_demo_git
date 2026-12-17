@@ -932,10 +932,6 @@ dialog.v2 .error {
   background: var(--accent-soft);
   box-shadow: none;
 }
-#order-table .row-actions .danger {
-  color: var(--danger);
-  background: #fff2f4;
-}
 #order-table .row-actions button:hover {
   filter: brightness(.94);
 }

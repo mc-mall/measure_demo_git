@@ -337,9 +337,7 @@ function renderOrders() {
       ${clients.has(item.client_id) ? `<button type="button" data-order-roster="${id}">員工名單</button>` : ""}
       <button type="button" data-order-progress="${number}">變更訂單進度</button>
       ${signatures}
-      <button type="button" data-registration-qr="${number}">員工註冊二維碼</button>
-      <button type="button" data-edit-order="${id}">修改</button>
-      <button class="danger" type="button" data-delete-order="${id}">刪除</button>` : signatures;
+      <button type="button" data-edit-order="${id}">修改</button>` : signatures;
     return `<tr>
       <td>${number}<br>${escapeHtml(item.company_name)}</td>
       <td>${escapeHtml(clients.get(item.client_id) || "未關聯")}</td>
@@ -348,17 +346,6 @@ function renderOrders() {
     </tr>`;
   });
   renderTable("order-table", ["訂單號 / 名稱", "企業客戶", "男士服裝配置", "女士服裝配置", "組合數量限制", "操作"], rows);
-}
-
-function openRegistrationQr(orderId) {
-  const order = loadStore().orders.find((item) => item.order_id === orderId);
-  if (!order) return;
-  const clientUrl = new URL("../client/index.html", window.location.href);
-  clientUrl.search = new URLSearchParams({ register: "1", order: order.order_id, token: order.registration_token || MeasureWorkflow.registrationToken(order.order_id) }).toString();
-  const qrUrl = `https://quickchart.io/qr?size=280&text=${encodeURIComponent(clientUrl.href)}`;
-  const popup = window.open("", "employee-registration-qr", "width=420,height=520");
-  if (popup) popup.document.write(`<title>${escapeHtml(order.order_id)} 員工註冊二維碼</title><main style="font:16px sans-serif;text-align:center;padding:24px"><h2>${escapeHtml(order.order_id)} 員工註冊</h2><img src="${qrUrl}" alt="員工註冊二維碼" width="280" height="280"><p style="word-break:break-all">${escapeHtml(clientUrl.href)}</p></main>`);
-  else window.prompt("請複製員工註冊連結", clientUrl.href);
 }
 
 function employeeIsVerified(employee) {
@@ -1605,10 +1592,10 @@ function upsert(collection, item) {
 }
 
 function removeItem(collection, id) {
+  if (collection !== "tailors" && collection !== "employees") return;
   const store = loadStore();
   store[collection] = store[collection].filter((item) => item.id !== id);
   saveStore(store);
-  if (collection === "orders") window.orderAdmin.syncOrders();
   renderAll();
 }
 
@@ -3036,7 +3023,6 @@ document.body.addEventListener("click", (event) => {
     renderQuantityRules();
   }
   if (button.dataset.openSignatures) openSignatureDetails(button.dataset.openSignatures);
-  if (button.dataset.registrationQr) openRegistrationQr(button.dataset.registrationQr);
   if (button.id === "add-department") {
     const department = window.prompt("請輸入部門名稱", "");
     const store = loadStore();
@@ -3103,7 +3089,6 @@ document.body.addEventListener("click", (event) => {
   if (button.dataset.deleteTailor) removeItem("tailors", button.dataset.deleteTailor);
   if (button.dataset.orderRoster && isOwner()) window.orderAdmin.roster(button.dataset.orderRoster);
   if (button.dataset.editOrder) openEntityDialog("order", store.orders.find((item) => item.id === button.dataset.editOrder));
-  if (button.dataset.deleteOrder) removeItem("orders", button.dataset.deleteOrder);
   if (button.dataset.editEmployee) openEntityDialog("employee", store.employees.find((item) => item.id === button.dataset.editEmployee));
   if (button.dataset.deleteEmployee) removeItem("employees", button.dataset.deleteEmployee);
   if (button.dataset.openArchive) openArchive(button.dataset.openArchive);
