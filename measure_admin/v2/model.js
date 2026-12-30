@@ -54,6 +54,7 @@ const OrderModel = (() => {
       employees: linked,
       measurements: (r) => !!r.employee && linked(r.employee),
       afterSales: linked,
+      ...(store.uniformChecks ? { uniformChecks: assigned } : {}),
       alterationTasks: linked,
       appointmentSlots: linked,
       appointments: (r) => slots.has(r.slot_id) && (!r.order_id || linked(r)),

@@ -267,4 +267,4 @@ function receivedLabel(record, item) {
 }
 return {validDeliveryDate, key, forward, after, read, normalize, progress, garments, withAfterSaleLock, afterSaleGarments, validateAfterSaleItems, seedStore, registrationToken, receivedQuantity, receivedLabel, receiptBatches, remainingQuantity, readyForFactory};
 })();
-MeasureWorkflow.read();
+if (!window.document?.currentScript?.hasAttribute("data-manual-init")) MeasureWorkflow.read();

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>MC 客戶端 H5 服裝需求確認 Demo</title>
-    <link rel="stylesheet" href="./styles.css?v=20261107-employee-orders" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-appointments" />
   </head>
   <body>
     <main class="app-shell">
@@ -18,33 +18,27 @@
         </div>
       </header>
 
-      <nav class="tabs" aria-label="Demo views">
-        <button class="tab is-active" type="button" data-view="login">登入</button>
-        <button class="tab" type="button" data-view="orders">我的訂單</button>
-        <button class="tab" type="button" data-view="appointments">量身預約</button>
-        <button class="tab" type="button" data-view="flow">確認流程</button>
-        <button class="tab" type="button" data-view="locked">已確認</button>
-        <button class="tab" type="button" data-view="reset">重置密碼</button>
+      <nav class="order-nav" aria-label="訂單導覽" hidden>
+        <button type="button" class="link-button" id="order-back"></button>
+        <strong id="active-order-name"></strong>
+        <button type="button" class="link-button" id="switch-order">切換訂單</button>
       </nav>
 
       <section class="view is-active" id="view-login" aria-labelledby="login-title">
         <div class="section-head">
           <p class="section-kicker">Login</p>
           <h1 id="login-title">員工登入</h1>
-          <p>首次使用請選擇「新員工註冊」，完成後返回此頁登入。</p>
+          <p>登入後可查看你在所屬企業參與的制服訂單。</p>
         </div>
 
         <form class="form" id="login-form">
           <label class="field">
-            <span>訂單 / 項目</span>
-            <select name="order_id" required>
-              <option value="ORDER001">ORDER001 - 澳設集團 2026 夏季制服</option>
-              <option value="ORDER002">ORDER002 - 澳門分部補單</option>
-            </select>
+            <span>所屬企業</span>
+            <select name="client_id" required></select>
           </label>
 
           <label class="field">
-            <span>員工 ID</span>
+            <span>員工編號</span>
             <input name="employee_id" autocomplete="username" required />
           </label>
 
@@ -62,23 +56,27 @@
           <button class="link-button register-entry" type="button" data-jump="register">新員工註冊</button>
         </form>
 
-        <div class="notice" id="login-result" hidden></div>
+        <div class="notice" id="login-result" role="status" hidden></div>
+        <a class="demo-entry" href="?demo=1" id="demo-entry">
+          <span><strong>體驗中銀多訂單</strong><small>分別辦理夏裝與秋冬裝訂單，查看全部售後進度</small></span>
+          <span aria-hidden="true">›</span>
+        </a>
       </section>
 
       <section class="view" id="view-register" aria-labelledby="register-title">
         <div class="section-head">
           <p class="section-kicker">Employee Registration</p>
           <h1 id="register-title">員工自主註冊</h1>
-          <p>請選擇所屬訂單，填寫員工資料。</p>
+          <p>每家企業只需註冊一次。登入後可查看企業已為你安排的訂單。</p>
         </div>
         <form class="form" id="registration-form">
-          <label class="field"><span>訂單 / 項目</span><select name="registration_order_id" id="registration-order-select" required></select></label>
+          <label class="field"><span>所屬企業</span><select name="registration_client_id" id="registration-client-select" required></select></label>
           <label class="field"><span>員工編號</span><input name="registration_employee_id" autocomplete="username" required /></label>
           <div class="register-inline-fields">
             <label class="field"><span>姓名</span><input name="registration_name" required /></label>
             <label class="field"><span>性別</span><select name="registration_gender" required><option value="" selected disabled>請選擇性別</option><option value="男">男</option><option value="女">女</option></select></label>
           </div>
-          <label class="field"><span>部門</span><select name="registration_department" id="registration-department-select" required></select></label>
+          <label class="field"><span>單位</span><select name="registration_department" id="registration-department-select" required></select></label>
           <div class="info-measure-fields">
             <label class="field"><span>身高（cm）</span><input name="registration_height_cm" type="number" min="50" max="250" step="1" required /></label>
             <label class="field"><span>體重（kg）</span><input name="registration_weight_kg" type="number" min="20" max="300" step="0.1" required /></label>
@@ -87,29 +85,47 @@
           <label class="field"><span>電子郵箱（選填）</span><input name="registration_email" type="email" /></label>
           <button class="primary-action" type="submit">提交註冊</button>
         </form>
+        <button class="link-button back-login" type="button" data-jump="login">返回登入</button>
         <div class="notice" id="registration-result" hidden></div>
       </section>
 
       <section class="view" id="view-appointments" aria-labelledby="appointments-title">
-        <div class="section-head">
-          <p class="section-kicker">Measurement Appointment</p>
+        <div class="section-head appointment-heading">
           <h1 id="appointments-title">量身預約</h1>
+          <button type="button" class="secondary-action" id="my-appointments" aria-haspopup="dialog" aria-controls="my-appointments-dialog">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5"/>
+            </svg>
+            我的預約<span id="my-appointments-count" hidden></span>
+          </button>
         </div>
         <div class="client-profile-card" id="appointment-profile-card"></div>
         <div class="appointment-selector" id="client-appointment-slots"></div>
-        <div class="subsection-head">
-          <p class="section-kicker">My Appointments</p>
-          <h2>我的預約</h2>
+      </section>
+
+      <section class="view" id="view-choices" aria-labelledby="choices-title">
+        <div class="section-head">
+          <p class="section-kicker" id="company-title"></p>
+          <div class="choice-heading"><h1 id="choices-title" tabindex="-1">我的訂單</h1><button class="link-button" id="logout" type="button">登出</button></div>
+          <p id="employee-caption"></p>
         </div>
-        <div class="appointment-record-list" id="client-appointment-records"></div>
+        <div class="notice" id="choice-notice" role="status" hidden></div>
+        <nav class="employee-sections" aria-label="員工服務">
+          <button type="button" data-section="orders" aria-pressed="true">我的訂單</button>
+          <button type="button" data-section="service" aria-pressed="false">我的售後</button>
+        </nav>
+        <div id="order-choices"></div>
+        <section id="service-panel" aria-label="全部售後記錄" hidden>
+          <p class="service-guide">申請售後請先到「我的訂單」選擇訂單。</p>
+          <div class="after-sale-records" id="all-service-records"></div>
+        </section>
       </section>
 
       <section class="view" id="view-orders" aria-labelledby="orders-title">
         <div id="client-order-list">
           <div class="section-head">
-            <p class="section-kicker">My Orders</p>
-            <h1 id="orders-title">我的訂單</h1>
-            <p>請選擇訂單進行服裝確認或量身預約。</p>
+            <p class="section-kicker" id="order-number"></p>
+            <h1 id="orders-title" tabindex="-1">訂單詳情</h1>
           </div>
           <div class="client-profile-card" id="client-profile-card"></div>
           <div class="client-order-cards" id="client-order-cards"></div>
@@ -117,7 +133,7 @@
             <div class="subsection-head after-sale-section-head">
               <div>
                 <p class="section-kicker">After-sales</p>
-                <h2 id="client-after-sales-title">我的售後</h2>
+                <h2 id="client-after-sales-title">本單售後</h2>
               </div>
               <button class="secondary-action" type="button" id="client-start-after-sale" data-start-after-sale hidden>提交售後/預約改衫</button>
             </div>
@@ -150,32 +166,32 @@
         <form class="form" id="confirm-form">
           <section class="flow-page is-active" data-flow-page="0">
             <div class="readonly-grid">
-              <div><span>員工 ID</span><strong id="employee-id-text">EMP001</strong></div>
-              <div><span>姓名</span><strong id="employee-name-text">陳嘉儀</strong></div>
-              <div><span>性別</span><strong id="employee-gender-text">女</strong></div>
-              <div><span>歸屬分部</span><strong id="department-text">深圳總部</strong></div>
+              <div><span>員工編號</span><strong id="employee-id-text"></strong></div>
+              <div><span>姓名</span><strong id="employee-name-text"></strong></div>
+              <div><span>性別</span><strong id="employee-gender-text"></strong></div>
+              <div><span>訂單單位</span><strong id="department-text"></strong></div>
             </div>
 
             <div class="info-measure-fields">
               <label class="field">
                 <span>身高 cm</span>
-                <input name="height_cm" inputmode="numeric" value="168" />
+                <input name="height_cm" inputmode="numeric" />
               </label>
 
               <label class="field">
                 <span>體重 kg</span>
-                <input name="weight_kg" inputmode="decimal" value="55.5" />
+                <input name="weight_kg" inputmode="decimal" />
               </label>
             </div>
 
             <label class="field">
               <span>聯絡電話</span>
-              <input name="phone" inputmode="tel" value="+8613812345678" />
+              <input name="phone" inputmode="tel" />
             </label>
 
             <label class="field">
               <span>電子郵箱</span>
-              <input name="email" inputmode="email" value="jiayi.chen@example.com" />
+              <input name="email" inputmode="email" />
             </label>
 
             <label class="field pregnancy-field">
@@ -264,7 +280,7 @@
         <div class="section-head">
           <p class="section-kicker">Reset Password</p>
           <h1 id="reset-title">忘記密碼 / 修改初始密碼</h1>
-          <p>保留 1.0 重置密碼模組，通過訂單和員工檔案手機號完成驗證。</p>
+          <p>請使用所屬企業、員工編號與檔案手機號完成驗證。</p>
         </div>
 
         <ol class="stepper reset-stepper" aria-label="Password reset steps">
@@ -276,15 +292,12 @@
         <form class="form" id="reset-form">
           <div class="reset-page is-active" data-reset-page="0">
             <label class="field">
-              <span>訂單 / 項目</span>
-              <select name="reset_order_id" required>
-                <option value="ORDER001">ORDER001 - 澳設集團 2026 夏季制服</option>
-                <option value="ORDER002">ORDER002 - 澳門分部補單</option>
-              </select>
+              <span>所屬企業</span>
+              <select name="reset_client_id" required></select>
             </label>
 
             <label class="field">
-              <span>員工 ID</span>
+              <span>員工編號</span>
               <input name="reset_employee_id" required />
             </label>
 
@@ -326,9 +339,20 @@
           </div>
         </form>
 
+        <button class="link-button back-login" type="button" data-jump="login">返回登入</button>
         <div class="notice" id="reset-result" hidden></div>
       </section>
     </main>
+
+    <dialog id="my-appointments-dialog" aria-labelledby="my-appointments-title" aria-describedby="my-appointments-order">
+      <div class="appointment-heading">
+        <h2 id="my-appointments-title">我的預約</h2>
+        <button type="button" class="link-button" id="close-my-appointments" autofocus>關閉</button>
+      </div>
+      <p id="my-appointments-order"></p>
+      <p role="status" id="my-appointments-status"></p>
+      <div class="appointment-record-list" id="client-appointment-records"></div>
+    </dialog>
 
     <div class="appointment-modal" id="appointment-modal" role="dialog" aria-modal="true" aria-labelledby="appointment-modal-title" hidden>
       <div class="appointment-modal-backdrop" data-close-appointment-modal></div>
@@ -363,8 +387,10 @@
         <button id="submit-client-after-sale" class="primary-action" type="submit">提交申請</button>
       </form>
     </dialog>
-    <script src="../shared/workflow.js?v=20261008-forward-progress"></script>
+    <script data-manual-init src="../shared/workflow.js?v=20261230-orders"></script>
     <script src="../shared/order-garments.js"></script>
-    <script src="./app.js?v=20261217-register"></script>
+    <script src="../measure_admin/v2/model.js"></script>
+    <script src="./employee-orders.js?v=20261230-orders"></script>
+    <script src="./app.js?v=20261230-appointments"></script>
   </body>
 </html>

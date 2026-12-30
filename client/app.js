@@ -1,16 +1,18 @@
-const tabs = document.querySelectorAll(".tab");
 const views = document.querySelectorAll(".view");
 const flowSteps = document.querySelectorAll(".flow-stepper li");
 const resetSteps = document.querySelectorAll(".reset-stepper li");
 const flowPages = document.querySelectorAll(".flow-page");
 const resetPages = document.querySelectorAll(".reset-page");
+const appointmentDialog = document.getElementById("my-appointments-dialog");
+const appointmentTrigger = document.getElementById("my-appointments");
+const appointmentStatus = document.getElementById("my-appointments-status");
 const flowResult = document.getElementById("flow-result");
 let currentEmployee = null;
 let resetCodeSent = false;
 let signatureDirty = false;
-let confirmedData = null;
-let selectedAppointmentOrderId = "";
+
 let selectedAfterSaleId = "";
+let selectedAfterSaleOrderId = "";
 let afterSaleListScrollY = 0;
 const appointmentSelectorState = { address: "", date: "", slotId: "", calendarMonth: "", calendarOpen: false };
 const sharedAdminStoreKey = "mc-measure-admin-prototype-state";
@@ -24,43 +26,6 @@ const styleGallery = {
 };
 let styleModalState = { key: "", index: 0 };
 
-const fallbackOrders = [{
-  order_id: "ORDER001",
-  company_name: "澳設集團 2026 制服",
-  garments: [
-    { id: "G001", gender: "男", name: "襯衫", default_quantity: 2 },
-    { id: "G002", gender: "男", name: "西褲", default_quantity: 2 },
-    { id: "G003", gender: "女", name: "襯衫", default_quantity: 2 },
-    { id: "G004", gender: "女", name: "半裙", default_quantity: 2 },
-    { id: "G005", gender: "男", name: "毛衣", default_quantity: 2 },
-    { id: "G006", gender: "女", name: "連衣裙", default_quantity: 2 },
-    { id: "G007", gender: "女", name: "西褲", default_quantity: 2 },
-  ],
-}];
-
-const employees = {
-  EMP001: {
-    orderId: "ORDER001",
-    employeeId: "EMP001",
-    name: "陳嘉儀",
-    gender: "女",
-    department: "深圳總部",
-    phone: "+8613812345678",
-    email: "jiayi.chen@example.com",
-    maskedPhone: "+86 **** **** 5678",
-  },
-  EMP002: {
-    orderId: "ORDER001",
-    employeeId: "EMP002",
-    name: "林美琪",
-    gender: "女",
-    department: "澳門分部",
-    phone: "+85361234567",
-    email: "mei.lam@example.com",
-    maskedPhone: "+853 **** 4567",
-  },
-};
-
 function escapeClientHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
@@ -70,58 +35,188 @@ function maskPhone(phone) {
   return value ? `${value.slice(0, 4)} **** ${value.slice(-4)}` : "未提供手機號";
 }
 
+const entryQuery = new URLSearchParams(location.search);
+const isDemo = entryQuery.get("demo") === "1";
+const storage = isDemo ? sessionStorage : localStorage;
+const directoryKey = OrderModel.key;
+let session = null;
+let account = null;
+let lastOrderKey = "";
+const drafts = new Map();
+
 function loadSharedAdminStore() {
-  try {
-    const store = JSON.parse(localStorage.getItem(sharedAdminStoreKey) || "null");
-    return store;
-  } catch {
-    return null;
+  return JSON.parse(storage.getItem(sharedAdminStoreKey));
+}
+
+function directory() {
+  return JSON.parse(storage.getItem(directoryKey));
+}
+
+// Keep existing demo sessions intact. New sessions include two completed orders
+// with service records so the cross-order list can be tried immediately.
+function addDemoHistory(db, store) {
+  if (store.orders.some(order => order.order_id === "BOC-25-AW")) return;
+  const person = db.staff.find(p => p.client === "BOC" && p.no === "0017");
+  for (const [season, label, received, garments] of [
+    ["AW", "秋冬裝", "2025-11-20", [["西褲", 2, "藏青", "秋冬厚款", "定製"], ["西裝外套", 1, "藏青", "單排扣", "定製"]]],
+    ["SS", "夏裝", "2025-06-16", [["西褲", 2, "藏青", "夏季薄款", "定製"], ["短袖襯衫", 3, "白色", "尖領", "40 碼"]]],
+  ]) {
+    const number = "BOC-25-" + season;
+    const order = { id: number, order_id: number, client_id: "BOC", company_name: "中銀 2025 " + label, garments: [], after_sale_products: [] };
+    const archive = { id: number, recordId: number, number, name: order.company_name, client: "BOC", date: received, state: "已完成", people: [] };
+    OrderModel.attach(archive, person);
+    const member = archive.people[0];
+    member.stage = 6;
+    member.received_at = received;
+    garments.forEach(([name, qty, color, style, size], index) => {
+      const id = number + "-" + (index + 1);
+      order.garments.push({ id, name, gender: person.gender, default_quantity: qty });
+      order.after_sale_products.push({ garment_id: id, limit: 1 });
+      member.lines.push({ source: id, name, qty, sku: { id, color, style, size } });
+    });
+    const winter = season === "AW";
+    const created = winter ? "2025-11-24 09:30:00" : "2025-06-20 11:00:00";
+    const garment = order.garments[winter ? 0 : 1];
+    const item = { garment_id: garment.id, garment_name: garment.name, quantity: 1, demand: winter ? "褲腳縮短 2 cm" : "更換大一碼" };
+    store.afterSales.push({
+      id: winter ? "AS20251124001" : "AS20250620001", order_id: number, employee_id: person.no,
+      employee_name: person.name, employee_gender: person.gender, employee_unit: person.unit,
+      source: "employee", created_at: created, updated_at: created, items: [item],
+      status: winter ? "提交售後" : "完成派送",
+      ...(!winter && { receipt: { operator: "澳門門市", received_at: created, items: [item] } }),
+    });
+    db.orders.push(archive);
+    store.orders.push(order);
   }
+  storage.setItem(directoryKey, JSON.stringify(db));
+  storage.setItem(sharedAdminStoreKey, JSON.stringify(store));
 }
 
-function sharedEmployee(orderId, employeeId) {
-  const store = loadSharedAdminStore();
-  const record = store?.employees?.find((item) => item.order_id === orderId && item.employee_id === employeeId);
-  if (!record) return null;
-  return {
-    orderId: record.order_id,
-    employeeId: record.employee_id,
-    name: record.name,
-    gender: record.gender || "未指定",
-    department: record.unit_name || "-",
-    phone: record.phone || "",
-    email: record.email || "",
-    maskedPhone: record.maskedPhone || maskPhone(record.phone),
-    signatureConfirmation: record.verification_status === "verified" ? record.signature_confirmation : null,
-  };
+function initializeData() {
+  const existing = loadSharedAdminStore();
+  const db = directory();
+  if (db && existing) return;
+  if (db || existing?.archiveOrdersLinked) throw Error("訂單與員工檔案資料不完整，請聯絡管理員核對。");
+  const store = existing || MeasureWorkflow.normalize(MeasureWorkflow.seedStore());
+  const initial = OrderModel.seed();
+  if (!existing) {
+    if (isDemo) {
+      // A separate tab session allows both seasons to be edited without
+      // reopening completed orders in the shared directory.
+      const person = initial.staff.find(p => p.client === "BOC" && p.no === "0017");
+      Object.assign(person, { height_cm: "165", weight_kg: "55", phone: "+85361234567" });
+      for (const order of initial.orders.filter(o => o.client === "BOC")) {
+        order.state = "辦理中";
+        order.people = order.people.filter(m => m.person !== person.id);
+        OrderModel.attach(order, person);
+      }
+    }
+    OrderModel.linkOrders(initial, store, []);
+    if (isDemo) {
+      for (const order of store.orders.filter(o => o.client_id === "BOC")) {
+        order.after_sale_products = order.garments.map(g => ({ garment_id: g.id, limit: 2 }));
+        for (const slot of store.appointmentSlots.filter(s => s.order_id === "ORDER001")) {
+          store.appointmentSlots.push({ ...slot, id: clientUid("APS"), order_id: order.order_id });
+        }
+      }
+    }
+    storage.setItem(sharedAdminStoreKey, JSON.stringify(store));
+  } else {
+    // An existing V1 installation has no archive yet. Leave its orders intact
+    // until the admin opens the directory and runs the normal linking step.
+    for (const id of new Set(existing.orders.map(o => o.client_id).filter(Boolean))) {
+      if (!initial.clients.some(c => c.id === id)) {
+        initial.clients.push({ id, name: id, active: true, org: (existing.departments || []).map(unit => ({ unit })) });
+      }
+    }
+  }
+  storage.setItem(directoryKey, JSON.stringify(initial));
 }
 
-function registrationOrder(orderId) {
-  return getClientOrders().find((order) => order.order_id === orderId) || null;
+function entryClient() {
+  const orderId = entryQuery.get("order");
+  const order = orderId && registrationOrder(orderId);
+  return entryQuery.get("client") ?? (order?.client_id || "");
 }
 
-function renderRegistrationOptions(selectedOrderId = "") {
-  const orders = getClientOrders();
-  const orderSelect = document.getElementById("registration-order-select");
-  const departmentSelect = document.getElementById("registration-department-select");
-  if (!orderSelect || !departmentSelect) return;
-  orderSelect.innerHTML = orders.map((order) => `<option value="${escapeClientHtml(order.order_id)}">${escapeClientHtml(order.order_id)} - ${escapeClientHtml(order.company_name)}</option>`).join("");
-  if (selectedOrderId && orders.some((order) => order.order_id === selectedOrderId)) orderSelect.value = selectedOrderId;
-  const departments = loadSharedAdminStore()?.departments || ["深圳總部", "澳門分部", "香港分部"];
-  departmentSelect.innerHTML = departments.map((department) => `<option value="${escapeClientHtml(department)}">${escapeClientHtml(department)}</option>`).join("");
+function renderCompanies() {
+  const fixed = entryClient();
+  const clients = directory().clients.filter(c => c.active && (!fixed || c.id === fixed));
+  const options = clients.map(c => `<option value="${escapeClientHtml(c.id)}">${escapeClientHtml(c.name)}</option>`).join("");
+  for (const select of document.querySelectorAll('select[name$="client_id"]')) {
+    const value = select.value;
+    select.innerHTML = options;
+    if (clients.some(c => c.id === value)) select.value = value;
+    select.disabled = !clients.length;
+  }
+  if (!clients.length || (entryQuery.has("client") && !fixed)) throw Error("此企業入口已失效，請聯絡管理員。");
+  renderUnits();
 }
 
-function openRegistration(orderId = "") {
-  renderRegistrationOptions(orderId);
+function renderUnits() {
+  const id = document.getElementById("registration-client-select").value;
+  const client = directory().clients.find(c => c.id === id);
+  const units = document.getElementById("registration-department-select");
+  units.innerHTML = (client?.org || []).map(({unit}) => `<option>${escapeClientHtml(unit)}</option>`).join("");
+  if (!units.options.length) units.innerHTML = '<option value="">請聯絡管理員設定單位</option>';
+}
+
+function openRegistration() {
+  document.getElementById("registration-client-select").value = document.querySelector('[name="client_id"]').value;
+  renderUnits();
   switchView("register");
 }
 
-function renderSharedOrderOptions() {
-  const sharedOrders = loadSharedAdminStore()?.orders;
-  const orders = Array.isArray(sharedOrders) && sharedOrders.length ? sharedOrders : fallbackOrders;
-  const options = orders.map((order) => `<option value="${escapeClientHtml(order.order_id)}">${escapeClientHtml(order.order_id)} - ${escapeClientHtml(order.company_name)}</option>`).join("");
-  document.querySelector('[name="order_id"]').innerHTML = options;
-  document.querySelector('[name="reset_order_id"]').innerHTML = options;
+function identify(clientId, no, store = loadSharedAdminStore()) {
+  const db = directory();
+  const fixed = entryClient();
+  if (!db || !store || (fixed && clientId !== fixed)) return null;
+  return EmployeeOrders.resolve(db, store, clientId, no);
+}
+
+function refreshAccount(store = loadSharedAdminStore()) {
+  if (!session) return false;
+  const found = identify(session.clientId, session.no, store);
+  if (!found || found.person.id !== session.id || found.person.name !== session.name) {
+    logout();
+    showNotice(document.getElementById("login-result"), "error", "請重新登入", "企業或員工資料已變更。");
+    return false;
+  }
+  account = found;
+  for (const key of drafts.keys()) if (!account.links.some(l => l.key === key)) drafts.delete(key);
+  return true;
+}
+
+function asEmployee(link, store) {
+  const { employee: row, order, member, key } = link;
+  const info = EmployeeOrders.summary(link, store, MeasureWorkflow);
+  const p = account.person;
+  return {
+    key, orderId: order.order_id, employeeId: p.no, name: p.name, gender: p.gender, department: row.unit_name || p.unit,
+    phone: row.phone || p.phone || "", email: row.email || p.email || "",
+    height: row.height_cm || p.height_cm || "", weight: row.weight_kg || p.weight_kg || "",
+    ...info, lines: member?.lines || [],
+  };
+}
+
+function activeLink(store) {
+  if (!currentEmployee || !refreshAccount(store)) return null;
+  const link = account.links.find(l => l.key === currentEmployee.key);
+  if (!link) {
+    showChoices("此訂單已不可用，請重新選擇。");
+    return null;
+  }
+  return link;
+}
+
+function saveRecord(store, link) {
+  store.employees ||= [];
+  if (!store.employees.includes(link.employee)) store.employees.push(link.employee);
+  storage.setItem(sharedAdminStoreKey, JSON.stringify(store));
+}
+
+function registrationOrder(orderId) {
+  return loadSharedAdminStore()?.orders.find(o => o.order_id === orderId);
 }
 
 function nowClientText() {
@@ -132,22 +227,162 @@ function clientUid(prefix) {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
 }
 
-function getClientOrders() {
-  const sharedOrders = loadSharedAdminStore()?.orders;
-  return Array.isArray(sharedOrders) && sharedOrders.length ? sharedOrders : fallbackOrders;
+function renderChoices(store) {
+  const { person, client, links } = account;
+  document.getElementById("company-title").textContent = client.name + (isDemo ? " · 示例" : "");
+  document.getElementById("employee-caption").textContent = [person.name, person.no, person.unit].filter(Boolean).join(" · ");
+  const list = document.getElementById("order-choices");
+  const focused = list.contains(document.activeElement) && document.activeElement.dataset.chooseOrder;
+  const entries = links.map(link => ({ link, ...EmployeeOrders.summary(link, store, MeasureWorkflow) }));
+  entries.sort((a, b) => Number(a.closed) - Number(b.closed) || String(b.link.archive?.date || "").localeCompare(a.link.archive?.date || ""));
+  list.innerHTML = entries.length ? `<p class="choice-count">選擇訂單 <span>${entries.length}</span></p>` + entries.map(({link, stage, closed, appointment, confirmed}) => {
+    const { order, archive } = link;
+    const recent = link.key === lastOrderKey;
+    const booked = (store.appointments || []).find(b => b.order_id === order.order_id && b.employee_id === person.no && b.status === "booked");
+    const slot = booked && store.appointmentSlots?.find(s => s.id === booked.slot_id && s.order_id === order.order_id);
+    const time = slot ? clientAppointmentTime(slot) : appointment;
+    let status = confirmed ? "待預約" : "待確認服裝";
+    if (closed) status = "已完成";
+    else if (stage >= 3) status = MeasureWorkflow.forward[stage - 1];
+    else if (confirmed && (time || stage === 2)) status = "已預約";
+    if (confirmed || closed) drafts.delete(link.key);
+    let note = confirmed ? "選擇量身時間" : "確認服裝款式與數量";
+    if (closed) note = "查看服裝明細與售後";
+    else if (stage >= 3) note = "查看交付進度";
+    else if (drafts.has(link.key)) note = "繼續填寫服裝確認";
+    else if (time) note = "量身預約 · " + time;
+    return `<button type="button" class="order-choice" ${recent ? 'aria-current="true"' : ""} data-choose-order="${escapeClientHtml(order.order_id)}">
+      ${recent ? '<span class="recent-order">剛才查看</span>' : ""}
+      <span class="choice-top"><strong>${escapeClientHtml(order.company_name)}</strong><span class="choice-status ${closed ? "done" : ""}">${escapeClientHtml(status)}</span></span>
+      <span class="choice-meta">${escapeClientHtml([archive?.date, order.order_id].filter(Boolean).join(" · "))}</span>
+      <span class="choice-bottom"><span>${escapeClientHtml(note)}</span><span aria-hidden="true">→</span></span>
+    </button>`;
+  }).join("") : '<div class="empty-state"><strong>暫無可辦理的訂單</strong><span>企業將你加入訂單名單後，訂單會顯示在這裡。</span></div>';
+  if (!document.getElementById("service-panel").hidden) renderAfterSaleList(document.getElementById("all-service-records"));
+  if (focused) [...list.querySelectorAll("button")].find(b => b.dataset.chooseOrder === focused)?.focus({preventScroll: true});
+}
+
+function saveDraft() {
+  if (!currentEmployee || currentEmployee.confirmed || currentEmployee.closed) return;
+  const form = document.getElementById("confirm-form");
+  if (!form.dataset.edited) return;
+  const page = [...flowPages].findIndex(page => page.classList.contains("is-active"));
+  drafts.set(currentEmployee.key, {
+    fields: Object.fromEntries(new FormData(form)), skus: getSelectedSkus(), page: Math.min(page, 2),
+  });
+}
+
+function restoreDraft(employee) {
+  const draft = drafts.get(employee.key);
+  if (!draft || employee.confirmed || employee.closed) return;
+  const form = document.getElementById("confirm-form");
+  form.dataset.edited = "1";
+  for (const name of ["height_cm", "weight_kg", "phone", "email", "is_pregnant"]) form.elements[name].value = draft.fields[name];
+  form.elements.is_pregnant.dispatchEvent(new Event("change"));
+  for (const row of form.querySelectorAll(".sku-row")) {
+    const choice = row.querySelector('[name="sku"]');
+    const sku = draft.skus.find(s => s.skuId === choice.value);
+    if (!sku) continue;
+    choice.checked = true;
+    choice.dispatchEvent(new Event("input", { bubbles: true }));
+    const qty = row.querySelector(".sku-qty");
+    if (!qty.readOnly) qty.value = sku.quantity || "";
+  }
+  updateSkuTotal();
+  const data = getConfirmFormData();
+  const page = validateInfo(data) ? 0 : draft.page === 2 && !data.isPregnant && validateSku() ? 1 : draft.page;
+  if (page === 2) renderSummary(document.getElementById("confirm-summary"), data);
+  setFlowPage(page);
+}
+
+function clearOrder() {
+  currentEmployee = null;
+  selectedAfterSaleId = "";
+  selectedAfterSaleOrderId = "";
+  afterSaleListScrollY = 0;
+  document.getElementById("client-after-sale-dialog").close();
+  appointmentDialog.close();
+  closeAppointmentModal();
+  closeStyleModal();
+  document.body.classList.remove("calendar-open");
+  appointmentSelectorState.calendarOpen = false;
+  document.getElementById("confirm-form").reset();
+  delete document.getElementById("confirm-form").dataset.edited;
+  clearSignature();
+  for (const id of ["locked-summary", "completed-summary", "confirm-summary", "client-after-sale-detail", "client-return-items", "client-appointment-slots", "client-appointment-records", "client-after-sale-records", "client-order-cards"]) {
+    document.getElementById(id).replaceChildren();
+  }
+}
+
+function logout() {
+  document.getElementById("all-service-records").replaceChildren();
+  drafts.clear();
+  session = account = null;
+  lastOrderKey = "";
+  clearOrder();
+  document.getElementById("order-choices").replaceChildren();
+  document.getElementById("registration-form").reset();
+  document.getElementById("registration-result").hidden = true;
+  document.getElementById("client-after-sale-form").reset();
+  document.getElementById("login-result").hidden = true;
+  document.querySelector('[name="password"]').value = "";
+  switchView("login");
+}
+
+function showChoices(message = "", section = "orders") {
+  const store = loadSharedAdminStore();
+  if (!refreshAccount(store)) return;
+  clearOrder();
+  const notice = document.getElementById("choice-notice");
+  notice.hidden = !message;
+  if (message) showNotice(notice, "", "請核對訂單", message);
+  const service = section === "service";
+  document.getElementById("order-choices").hidden = service;
+  document.getElementById("service-panel").hidden = !service;
+  if (!service) document.getElementById("all-service-records").replaceChildren();
+  document.getElementById("choices-title").textContent = service ? "我的售後" : "我的訂單";
+  document.querySelectorAll("[data-section]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.section === section));
+  });
+  renderChoices(store);
+  switchView("choices");
+  document.getElementById("choices-title").focus({preventScroll: true});
+}
+
+function openOrder(number) {
+  const store = loadSharedAdminStore();
+  if (!refreshAccount(store)) return;
+  const link = account.links.find(l => l.order.order_id === number);
+  if (!link) return showChoices("此訂單已不可用，請選擇其他訂單。");
+  clearOrder();
+  lastOrderKey = link.key;
+  const employee = asEmployee(link, store);
+  resetFlowForEmployee(employee);
+  restoreDraft(employee);
+  renderOrderHeading(link);
+  switchView("orders");
+  document.getElementById("orders-title").focus({preventScroll: true});
+}
+
+function renderOrderHeading(link) {
+  document.getElementById("active-order-name").textContent = link.order.company_name;
+  document.getElementById("orders-title").textContent = link.order.company_name;
+  document.getElementById("order-number").textContent = [account.client.name, link.order.order_id].join(" · ");
+  updateNavigation(document.getElementById("view-orders").classList.contains("is-active"));
+  if (currentEmployee.signature) {
+    renderSummary(document.getElementById("locked-summary"), { ...currentEmployee.signature, employee: currentEmployee }, true);
+  } else {
+    const rows = currentEmployee.lines.map(line => `<div><strong>${escapeClientHtml(line.name)}</strong><span>${escapeClientHtml(line.sku?.size)}</span><em>${escapeClientHtml(line.qty)} 件</em></div>`);
+    document.getElementById("locked-summary").innerHTML = rows.length ? `<div class="sku-confirm-list">${rows.join("")}</div>` : '<p>此訂單沒有服裝明細。</p>';
+  }
 }
 
 function getEmployeeOrders() {
-  if (!currentEmployee) return [];
-  return getClientOrders().filter((order) => order.order_id === currentEmployee.orderId);
+  return currentEmployee ? account.links.filter(l => l.key === currentEmployee.key).map(l => l.order) : [];
 }
 
 function getEmployeeAfterSaleRecords() {
-  const records = loadSharedAdminStore()?.afterSales;
-  if (!currentEmployee || !Array.isArray(records)) return [];
-  return records
-    .filter((record) => record.employee_id === currentEmployee.employeeId && record.order_id === currentEmployee.orderId)
-    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return EmployeeOrders.afterSales(account, loadSharedAdminStore(), currentEmployee?.orderId);
 }
 
 function afterSaleStatusClass(status) {
@@ -170,26 +405,32 @@ function renderClientOrders() {
     return;
   }
 
-  profile.innerHTML = `<div><span>當前員工</span><strong>${escapeClientHtml(currentEmployee.employeeId)} · ${escapeClientHtml(currentEmployee.name)}</strong></div><div><span>性別 / 分部</span><strong>${escapeClientHtml(currentEmployee.gender)} / ${escapeClientHtml(currentEmployee.department)}</strong></div>`;
+  profile.innerHTML = `<div><span>當前員工</span><strong>${escapeClientHtml(currentEmployee.employeeId)} · ${escapeClientHtml(currentEmployee.name)}</strong></div><div><span>性別 / 訂單單位</span><strong>${escapeClientHtml(currentEmployee.gender)} / ${escapeClientHtml(currentEmployee.department)}</strong></div>`;
   const store = loadSharedAdminStore();
-  const employee = store.employees.find(item => item.employee_id === currentEmployee.employeeId && item.order_id === currentEmployee.orderId);
+  const employee = store.employees?.find(item => item.employee_id === currentEmployee.employeeId && item.order_id === currentEmployee.orderId) || {};
   cards.innerHTML = employeeOrders.length ? employeeOrders.map((order) => `
     <article class="client-order-card">
-      <div class="client-order-summary"><span>訂單 / 項目</span><strong>${escapeClientHtml(order.order_id)}</strong><p>${escapeClientHtml(order.company_name)}</p></div>
       <div class="button-row">
-        <button class="secondary-action" type="button" data-open-confirmation>服裝確認</button>
-        <button class="primary-action" type="button" data-open-appointment="${escapeClientHtml(order.order_id)}">量身預約</button>
+        <button class="${currentEmployee.confirmed || currentEmployee.closed ? "secondary" : "primary"}-action" type="button" data-open-confirmation>${currentEmployee.confirmed || currentEmployee.closed ? "查看服裝明細" : "服裝確認"}</button>
+        <button class="${currentEmployee.confirmed && !currentEmployee.closed ? "primary" : "secondary"}-action" type="button" data-open-appointment="${escapeClientHtml(order.order_id)}">${currentEmployee.closed || currentEmployee.stage >= 3 ? "預約記錄" : "量身預約"}</button>
       </div>
-      ${renderWorkflow(MeasureWorkflow.forward, MeasureWorkflow.progress(store, employee || {}), "訂單執行進度")}
-      ${employee?.estimated_delivery_date ? `<p class="estimated-delivery">預計交付日期：<strong>${escapeClientHtml(employee.estimated_delivery_date)}</strong></p>` : ""}
+      ${currentEmployee.appointment ? `<p>檔案預約時間：${escapeClientHtml(currentEmployee.appointment)}</p>` : ""}
+      ${renderWorkflow(MeasureWorkflow.forward, currentEmployee.stage ?? MeasureWorkflow.progress(store, employee), "訂單執行進度")}
+      ${currentEmployee.delivery || employee?.estimated_delivery_date ? `<p class="estimated-delivery">預計交付日期：<strong>${escapeClientHtml(currentEmployee.delivery || employee.estimated_delivery_date)}</strong></p>` : ""}
       ${(employee?.order_progress_history || []).length ? `<details class="order-progress-history"><summary>訂單進度更新記錄（${employee.order_progress_history.length}）</summary><ol>${[...employee.order_progress_history].reverse().map(item => `<li><strong>${escapeClientHtml(item.status)}</strong><span>${escapeClientHtml(item.changed_at)} · ${escapeClientHtml(item.operator || "管理後台")}</span>${item.estimated_delivery_date ? `<span>預計交付日期：${escapeClientHtml(item.estimated_delivery_date)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
     </article>`).join("") : '<div class="empty-state"><strong>暫無可選訂單</strong><span>請聯絡工作人員核對員工的歸屬訂單。</span></div>';
 
+  renderAfterSaleList(records);
+}
+
+function renderAfterSaleList(records) {
   const employeeRecords = getEmployeeAfterSaleRecords();
   records.innerHTML = employeeRecords.length ? employeeRecords.map((record) => {
     const completed = Math.max(0, MeasureWorkflow.after.indexOf(record.status) + 1);
-    return `<button type="button" class="after-sale-record-card after-sale-list-item" data-open-after-sale="${escapeClientHtml(record.id)}">
-      <span class="after-sale-list-head"><strong>訂單 ${escapeClientHtml(record.order_id)}</strong><span class="after-sale-list-arrow" aria-hidden="true">›</span></span>
+    const title = (record.items || []).map(item => item.garment_name + " × " + item.quantity).join("、");
+    return `<button type="button" class="after-sale-record-card after-sale-list-item" data-open-after-sale="${escapeClientHtml(record.id)}" data-service-order="${escapeClientHtml(record.order_id)}">
+      <span class="after-sale-list-head"><strong>${escapeClientHtml(title || record.id)}</strong><span class="after-sale-list-arrow" aria-hidden="true">›</span></span>
+      <span class="after-sale-list-meta">${escapeClientHtml([record.orderName, record.order_id].filter(Boolean).join(" · "))}</span>
       <span class="after-sale-list-meta">申請編號：${escapeClientHtml(record.id)}</span>
       <span class="after-sale-list-meta">提交時間：${escapeClientHtml(record.created_at)}</span>
       <span class="after-sale-list-progress"><span>目前進度</span><span class="after-sale-status status-${afterSaleStatusClass(record.status)}">${escapeClientHtml(record.status)}</span><span class="after-sale-step-count">${record.status === "已關閉" ? "已結束" : `${completed} / ${MeasureWorkflow.after.length}`}</span></span>
@@ -202,13 +443,15 @@ function renderClientOrders() {
 
 function renderClientAfterSaleDetail() {
   const target = document.getElementById("client-after-sale-detail");
-  const record = getEmployeeAfterSaleRecords().find(item => item.id === selectedAfterSaleId);
+  const record = getEmployeeAfterSaleRecords().find(item => item.id === selectedAfterSaleId &&
+    (currentEmployee || item.order_id === selectedAfterSaleOrderId));
   if (!record) {
     target.innerHTML = '<div class="empty-state"><strong>申請記錄不存在或已更新</strong><span>請返回我的訂單重新選擇。</span></div>';
     return;
   }
   target.innerHTML = `<article class="after-sale-record-card after-sale-detail-card">
     <div class="record-card-head"><h2>${escapeClientHtml(record.id)}</h2><span class="after-sale-status status-${afterSaleStatusClass(record.status)}">${escapeClientHtml(record.status)}</span></div>
+    <p>${escapeClientHtml(record.orderName)}</p>
     <p>訂單號：${escapeClientHtml(record.order_id)}</p><p>提交時間：${escapeClientHtml(record.created_at)}</p>
     ${record.status === "已關閉" ? "<p>此售後申請已全部關閉。</p>" : renderWorkflow(MeasureWorkflow.after, Math.max(0, MeasureWorkflow.after.indexOf(record.status) + 1), "完整售後進度")}
     ${record.estimated_delivery_date ? `<p class="estimated-delivery">預計交付日期：<strong>${escapeClientHtml(record.estimated_delivery_date)}</strong></p>` : ""}
@@ -232,7 +475,7 @@ function employeeBookedAppointments(store, orderId) {
   if (!currentEmployee) return [];
   const orderSlots = (store?.appointmentSlots || []).filter((slot) => clientSlotOrderId(slot, store) === orderId);
   const slotIds = new Set(orderSlots.map((slot) => slot.id));
-  return (store?.appointments || []).filter((item) => item.employee_id === currentEmployee.employeeId && item.status === "booked" && (item.order_id === orderId || slotIds.has(item.slot_id)));
+  return (store?.appointments || []).filter((item) => item.employee_id === currentEmployee.employeeId && item.status === "booked" && (item.order_id ? item.order_id === orderId : slotIds.has(item.slot_id)));
 }
 
 function clientSlotOrderId(slot, store) {
@@ -318,26 +561,28 @@ function closeStyleModal() {
   document.body.classList.remove("modal-open");
 }
 
-function showExistingAppointmentNotice(orderId) {
-  const store = loadSharedAdminStore();
-  const appointments = employeeBookedAppointments(store, orderId);
-  if (!appointments.length) return;
-  const details = appointments.map((booking) => {
-    const slot = (store?.appointmentSlots || []).find((item) => item.id === booking.slot_id);
-    return slot ? `${slot.address} / ${clientAppointmentTime(slot)}` : `${booking.order_id || orderId} / 預約時段已調整`;
-  });
-  showAppointmentModal("已有預約", `你已預約：${details.join("；")}。如需修改，請先取消再重新預約。`, "notice", "關閉窗口");
-}
+appointmentTrigger.addEventListener("click", () => {
+  syncClientOrderProgress();
+  if (!currentEmployee || !document.getElementById("view-appointments").classList.contains("is-active")) return;
+  appointmentStatus.textContent = "";
+  appointmentDialog.showModal();
+});
 
-function openAppointmentView(orderId = selectedAppointmentOrderId || currentEmployee?.orderId || "") {
-  selectedAppointmentOrderId = orderId;
+document.getElementById("close-my-appointments").addEventListener("click", () => appointmentDialog.close());
+appointmentDialog.addEventListener("close", () => {
+  if (document.getElementById("view-appointments").classList.contains("is-active")) {
+    appointmentTrigger.focus({ preventScroll: true });
+  }
+});
+
+function openAppointmentView(orderId) {
+  if (orderId !== currentEmployee?.orderId || !activeLink(loadSharedAdminStore())) return;
   appointmentSelectorState.address = "";
   appointmentSelectorState.date = "";
   appointmentSelectorState.slotId = "";
   appointmentSelectorState.calendarMonth = "";
   appointmentSelectorState.calendarOpen = false;
   switchView("appointments");
-  showExistingAppointmentNotice(orderId);
 }
 
 function renderClientAppointments() {
@@ -351,12 +596,13 @@ function renderClientAppointments() {
     recordList.innerHTML = "";
     return;
   }
-  const appointmentOrderId = selectedAppointmentOrderId || currentEmployee.orderId;
-  const appointmentOrder = getClientOrders().find((order) => order.order_id === appointmentOrderId);
+  const appointmentOrderId = currentEmployee.orderId;
+  const appointmentOrder = store?.orders?.find(order => order.order_id === appointmentOrderId);
   profile.innerHTML = `<div><span>預約員工</span><strong>${escapeClientHtml(currentEmployee.employeeId)} · ${escapeClientHtml(currentEmployee.name)}</strong></div><div><span>對應訂單</span><strong>${escapeClientHtml(appointmentOrderId)}${appointmentOrder ? ` · ${escapeClientHtml(appointmentOrder.company_name)}` : ""}</strong></div>`;
   const orderSlots = [...(store?.appointmentSlots || [])].filter((slot) => clientSlotOrderId(slot, store) === appointmentOrderId);
   const myAppointments = employeeBookedAppointments(store, appointmentOrderId);
-  const availableSlots = orderSlots.filter((slot) => {
+  const readOnly = currentEmployee.closed || currentEmployee.stage >= 3 || !!currentEmployee.appointment;
+  const availableSlots = readOnly ? [] : orderSlots.filter((slot) => {
     if (slot.status !== "enabled") return false;
     if (myAppointments.some((item) => item.slot_id === slot.id)) return false;
     const booked = clientAppointmentBookings(store, slot.id).length;
@@ -382,7 +628,7 @@ function renderClientAppointments() {
         <div class="appointment-time-grid">${timeSlots.map((slot) => {
           const booked = clientAppointmentBookings(store, slot.id).length;
           const capacityText = `已預約 ${booked}/${Number(slot.max_bookings)}`;
-          return `<button class="appointment-time-option ${appointmentSelectorState.slotId === slot.id ? "is-selected" : ""}" type="button" data-select-appointment-slot="${slot.id}"><strong>${escapeClientHtml(slot.start_time)}–${escapeClientHtml(slot.end_time)}</strong><span>${capacityText}</span></button>`;
+          return `<button class="appointment-time-option ${appointmentSelectorState.slotId === slot.id ? "is-selected" : ""}" type="button" aria-pressed="${appointmentSelectorState.slotId === slot.id}" data-select-appointment-slot="${escapeClientHtml(slot.id)}"><strong>${escapeClientHtml(slot.start_time)}–${escapeClientHtml(slot.end_time)}</strong><span>${capacityText}</span></button>`;
         }).join("")}</div>
       </div>
       <button class="primary-action appointment-confirm-button" type="button" data-confirm-appointment ${appointmentSelectorState.slotId ? "" : "disabled"}>確認預約</button>
@@ -400,13 +646,36 @@ function renderClientAppointments() {
     appointmentSelectorState.slotId = "";
     appointmentSelectorState.calendarMonth = "";
     appointmentSelectorState.calendarOpen = false;
-    slotList.innerHTML = `<div class="empty-state"><strong>暫無可預約時段</strong><span>${escapeClientHtml(appointmentOrderId)} 目前沒有可登記的服務時間。</span></div>`;
+    slotList.innerHTML = readOnly
+      ? '<div class="empty-state"><strong>本單不開放預約</strong><span>請點選「我的預約」查看記錄。</span></div>'
+      : `<div class="empty-state"><strong>暫無可預約時段</strong><span>${escapeClientHtml(appointmentOrderId)} 目前沒有可登記的服務時間。</span></div>`;
   }
   document.body.classList.toggle("calendar-open", appointmentSelectorState.calendarOpen);
+  const count = myAppointments.length + Number(!!currentEmployee.appointment);
+  const badge = document.getElementById("my-appointments-count");
+  badge.hidden = !count;
+  badge.textContent = count ? String(count) : "";
+  document.getElementById("my-appointments-order").textContent = [
+    currentEmployee.name, appointmentOrder?.company_name, appointmentOrderId,
+  ].filter(Boolean).join(" · ");
+  const focusedBooking = document.activeElement?.dataset.cancelAppointment;
   recordList.innerHTML = myAppointments.length ? myAppointments.map((booking) => {
-    const slot = (store?.appointmentSlots || []).find((item) => item.id === booking.slot_id);
-    return `<article class="appointment-record-card"><div><strong>${slot ? escapeClientHtml(clientAppointmentTime(slot)) : "時段已調整"}</strong><span>${slot ? escapeClientHtml(slot.address) : "請聯絡門店確認最新安排"}</span></div><button class="secondary-action" type="button" data-cancel-appointment="${booking.id}">取消預約</button></article>`;
-  }).join("") : '<div class="empty-state"><strong>暫無預約</strong><span>從上方選擇服務時段完成登記。</span></div>';
+    const slot = orderSlots.find(item => item.id === booking.slot_id);
+    return `<article class="appointment-record-card"><div><strong>${slot ? escapeClientHtml(clientAppointmentTime(slot)) : "時段已調整"}</strong><span>${slot ? escapeClientHtml(slot.address) : "請聯絡門店確認最新安排"}</span></div>${readOnly ? "" : `<button class="cancel-booking" type="button" data-cancel-appointment="${escapeClientHtml(booking.id)}">取消預約</button>`}</article>`;
+  }).join("") : '<div class="empty-state"><strong>本單暫無預約</strong></div>';
+  if (currentEmployee.appointment) {
+    if (!myAppointments.length) recordList.innerHTML = "";
+    recordList.insertAdjacentHTML("beforeend", `<article class="appointment-record-card"><div><strong>${escapeClientHtml(currentEmployee.appointment)}</strong><span>檔案預約 · 如需更改請聯絡門市</span></div></article>`);
+  }
+  if (appointmentDialog.open && focusedBooking) {
+    const button = [...recordList.querySelectorAll("[data-cancel-appointment]")].find(item => item.dataset.cancelAppointment === focusedBooking);
+    (button || document.getElementById("close-my-appointments")).focus({ preventScroll: true });
+  }
+}
+
+function canBook(link, store) {
+  const info = EmployeeOrders.summary(link, store, MeasureWorkflow);
+  return !info.closed && !info.appointment && info.stage < 3;
 }
 
 function bookAppointment(slotId) {
@@ -415,8 +684,10 @@ function bookAppointment(slotId) {
     return;
   }
   const store = loadSharedAdminStore();
+  const link = activeLink(store);
+  if (!link || !canBook(link, store)) return;
   const slot = store?.appointmentSlots?.find((item) => item.id === slotId);
-  const appointmentOrderId = selectedAppointmentOrderId || currentEmployee.orderId;
+  const appointmentOrderId = currentEmployee.orderId;
   if (!store || !slot || slot.status !== "enabled" || clientSlotOrderId(slot, store) !== appointmentOrderId) {
     window.alert("該時段已暫停或不存在，請刷新後重新選擇。");
     renderClientAppointments();
@@ -451,26 +722,38 @@ function bookAppointment(slotId) {
     status: "booked",
     created_at: nowClientText(),
   });
-  localStorage.setItem(sharedAdminStoreKey, JSON.stringify(store));
+  saveRecord(store, link);
   renderClientAppointments();
   showAppointmentModal("預約登記成功", "門店將按此時段安排店員和裁縫師。");
 }
 
 function cancelAppointment(bookingId) {
   const store = loadSharedAdminStore();
-  const booking = store?.appointments?.find((item) => item.id === bookingId && item.employee_id === currentEmployee?.employeeId && item.status === "booked");
-  if (!booking || !window.confirm("確定取消此預約？取消後名額會立即釋放。")) return;
+  const link = activeLink(store);
+  if (!link || !appointmentDialog.open) return;
+  const booking = employeeBookedAppointments(store, currentEmployee.orderId).find(item => item.id === bookingId);
+  if (!booking || !canBook(link, store)) {
+    syncClientOrderProgress();
+    appointmentStatus.textContent = "預約狀態已變更，請重新核對。";
+    return;
+  }
+  const slot = store.appointmentSlots?.find(item => item.id === booking.slot_id && clientSlotOrderId(item, store) === currentEmployee.orderId);
+  const time = slot ? clientAppointmentTime(slot) : "此時段";
+  if (!window.confirm(`確定取消 ${time} 的預約？取消後名額會立即釋放。`)) return;
   booking.status = "cancelled";
   booking.cancelled_at = nowClientText();
-  localStorage.setItem(sharedAdminStoreKey, JSON.stringify(store));
+  saveRecord(store, link);
   renderClientAppointments();
-  showAppointmentModal("預約已取消", "該時段名額已立即釋放。");
+  appointmentStatus.textContent = "預約已取消，名額已釋放。";
 }
 
 function persistSignatureConfirmation(data) {
   const store = loadSharedAdminStore();
-  const employee = store?.employees?.find((item) => item.order_id === data.employee.orderId && item.employee_id === data.employee.employeeId);
-  if (!employee) return false;
+  const link = activeLink(store);
+  if (!link || data.employee.key !== link.key) return false;
+  const { closed, confirmed } = EmployeeOrders.summary(link, store, MeasureWorkflow);
+  if (closed || confirmed) return false;
+  const employee = link.employee;
   employee.signature_confirmation = {
     heightCm: data.heightCm,
     weightKg: data.weightKg,
@@ -485,14 +768,21 @@ function persistSignatureConfirmation(data) {
   };
   employee.verification_status = "verified";
   employee.verified_at = data.signedAt;
-  localStorage.setItem(sharedAdminStoreKey, JSON.stringify(store));
+  saveRecord(store, link);
+  drafts.delete(link.key);
+  currentEmployee = asEmployee(link, store);
   return true;
 }
 
+function updateNavigation(detail) {
+  document.querySelector(".order-nav").hidden = !currentEmployee;
+  document.getElementById("order-back").textContent = detail ? (account?.links.length > 1 ? "‹ 切換訂單" : "‹ 我的訂單") : "‹ 訂單詳情";
+  document.getElementById("active-order-name").hidden = detail;
+  document.getElementById("switch-order").hidden = detail || account?.links.length < 2;
+}
+
 function switchView(viewName) {
-  tabs.forEach((tab) => {
-    tab.classList.toggle("is-active", tab.dataset.view === (viewName === "after-sale-detail" ? "orders" : viewName));
-  });
+  updateNavigation(viewName === "orders");
   views.forEach((view) => {
     view.classList.toggle("is-active", view.id === `view-${viewName}`);
   });
@@ -571,32 +861,33 @@ function updateSkuTotal() {
 }
 
 function renderSummary(target, data, includeSignature = false) {
-  const skuTotal = data.selectedSkuList.reduce((sum, sku) => sum + sku.quantity, 0);
   const skuMarkup = data.selectedSkuList.length
-    ? data.selectedSkuList.map((sku) => `<div><strong>${escapeClientHtml(sku.skuName)}</strong><span>${escapeClientHtml(sku.skuType)}</span><em>${sku.quantity} 件</em></div>`).join("")
+    ? data.selectedSkuList.map((sku) => `<div><strong>${escapeClientHtml(sku.skuName)}</strong><span>${escapeClientHtml(sku.skuType)}</span><em>${escapeClientHtml(sku.quantity)} 件</em></div>`).join("")
     : `<div><strong>SKU</strong><span>孕婦員工不參與 SKU 選擇</span><em>0 件</em></div>`;
 
   target.innerHTML = `
     <dl class="confirm-list">
-      <div><dt>姓名</dt><dd>${data.employee.name}</dd></div>
-      <div><dt>員工 ID</dt><dd>${data.employee.employeeId}</dd></div>
-      <div><dt>分部</dt><dd>${data.employee.department}</dd></div>
-      <div><dt>身高</dt><dd>${data.isPregnant ? "無需填寫" : `${data.heightCm} cm`}</dd></div>
-      <div><dt>體重</dt><dd>${data.isPregnant ? "無需填寫" : `${data.weightKg} kg`}</dd></div>
+      <div><dt>姓名</dt><dd>${escapeClientHtml(data.employee.name)}</dd></div>
+      <div><dt>員工編號</dt><dd>${escapeClientHtml(data.employee.employeeId)}</dd></div>
+      <div><dt>訂單單位</dt><dd>${escapeClientHtml(data.employee.department)}</dd></div>
+      <div><dt>身高</dt><dd>${data.isPregnant ? "無需填寫" : `${escapeClientHtml(data.heightCm)} cm`}</dd></div>
+      <div><dt>體重</dt><dd>${data.isPregnant ? "無需填寫" : `${escapeClientHtml(data.weightKg)} kg`}</dd></div>
       <div><dt>懷孕</dt><dd>${data.isPregnant ? "是" : "否"}</dd></div>
-      <div><dt>手機</dt><dd>${data.phone || "未填寫"}</dd></div>
-      <div><dt>郵箱</dt><dd>${data.email || "未填寫"}</dd></div>
-      ${data.signedAt ? `<div><dt>簽字時間</dt><dd>${data.signedAt}</dd></div>` : ""}
+      <div><dt>手機</dt><dd>${escapeClientHtml(data.phone || "未填寫")}</dd></div>
+      <div><dt>郵箱</dt><dd>${escapeClientHtml(data.email || "未填寫")}</dd></div>
+      ${data.signedAt ? `<div><dt>簽字時間</dt><dd>${escapeClientHtml(data.signedAt)}</dd></div>` : ""}
     </dl>
     <div class="sku-confirm-list">${skuMarkup}</div>
-    ${includeSignature && data.signatureImage ? `<img class="signature-preview" src="${data.signatureImage}" alt="電子簽名" />` : ""}
+    ${includeSignature && data.signatureImage ? `<img class="signature-preview" src="${escapeClientHtml(data.signatureImage)}" alt="電子簽名" />` : ""}
     ${includeSignature ? `<p class="locked-note">如需修改，請聯絡我司工作人員。</p>` : ""}
   `;
 }
 
 function resetFlowForEmployee(employee) {
   currentEmployee = employee;
-  selectedAppointmentOrderId = employee.orderId;
+  const form = document.getElementById("confirm-form");
+  form.elements.height_cm.value = employee.height;
+  form.elements.weight_kg.value = employee.weight;
   appointmentSelectorState.address = "";
   appointmentSelectorState.date = "";
   appointmentSelectorState.slotId = "";
@@ -610,7 +901,7 @@ function resetFlowForEmployee(employee) {
   document.querySelector('[name="email"]').value = employee.email || "";
   document.querySelector('[name="is_pregnant"]').value = "no";
   document.querySelector(".pregnancy-field").hidden = employee.gender !== "女";
-  document.querySelector(".info-measure-fields").hidden = false;
+  document.querySelector("#confirm-form .info-measure-fields").hidden = false;
   document.getElementById("pregnant-tip").hidden = true;
   const order = registrationOrder(employee.orderId);
   const limits = OrderGarments.limits(order, employee.gender);
@@ -619,7 +910,7 @@ function resetFlowForEmployee(employee) {
     const qty = Number(item.default_quantity) || 1;
     const fixed = item.quantity_editable === false;
     return `<label class="sku-row">
-      <input type="checkbox" name="sku" value="${escapeClientHtml(item.id)}" data-name="${escapeClientHtml(item.name)}" data-type="${employee.gender}士服裝" />
+      <input type="checkbox" name="sku" value="${escapeClientHtml(item.id)}" data-name="${escapeClientHtml(item.name)}" data-type="${escapeClientHtml(employee.gender)}士服裝" />
       <span><strong>${escapeClientHtml(item.name)}</strong><em>${fixed ? "固定" : "預設"} ${qty} 件</em></span>
       <input class="sku-qty" type="number" min="1" data-qty="${qty}" inputmode="numeric" placeholder="數量" ${fixed ? "readonly" : ""} disabled />
     </label>`;
@@ -659,55 +950,80 @@ function validateSku() {
   return OrderGarments.validate(order, currentEmployee.gender, quantities);
 }
 
-tabs.forEach((tab) => {
-  tab.addEventListener("click", () => {
-    if (tab.dataset.view === "appointments") openAppointmentView();
-    else if (tab.dataset.view === "register") openRegistration();
-    else switchView(tab.dataset.view);
+document.querySelectorAll("[data-section]").forEach(button => {
+  button.addEventListener("click", () => {
+    showChoices("", button.dataset.section);
+    button.focus({ preventScroll: true });
   });
 });
 
-document.querySelectorAll("[data-jump]").forEach((button) => {
-  button.addEventListener("click", () => button.dataset.jump === "register" ? openRegistration() : switchView(button.dataset.jump));
+document.getElementById("order-choices").addEventListener("click", event => {
+  const choice = event.target.closest("[data-choose-order]");
+  if (choice) openOrder(choice.dataset.chooseOrder);
+});
+document.getElementById("logout").addEventListener("click", logout);
+document.getElementById("confirm-form").addEventListener("input", event => {
+  event.currentTarget.dataset.edited = "1";
+});
+document.getElementById("switch-order").addEventListener("click", () => {
+  saveDraft();
+  showChoices();
+});
+document.getElementById("order-back").addEventListener("click", () => {
+  if (document.getElementById("view-orders").classList.contains("is-active")) {
+    saveDraft();
+    showChoices();
+  } else {
+    syncClientOrderProgress();
+    if (currentEmployee) switchView("orders");
+  }
+});
+document.querySelectorAll("[data-jump]").forEach(button => {
+  button.addEventListener("click", () => {
+    if (button.dataset.jump === "register") return openRegistration();
+    if (button.dataset.jump === "reset") {
+      document.getElementById("reset-form").reset();
+      resetCodeSent = false;
+      document.getElementById("send-code").textContent = "獲取驗證碼";
+      document.getElementById("reset-result").hidden = true;
+      document.querySelector('[name="reset_client_id"]').value = document.querySelector('[name="client_id"]').value;
+      setResetPage(0);
+    }
+    switchView(button.dataset.jump);
+  });
 });
 
-document.getElementById("login-form").addEventListener("submit", (event) => {
+document.getElementById("login-form").addEventListener("submit", event => {
   event.preventDefault();
   const formData = new FormData(event.currentTarget);
-  const orderId = formData.get("order_id");
-  const employeeId = formData.get("employee_id").trim();
-  const password = formData.get("password").trim();
+  const clientId = formData.get("client_id");
+  const no = formData.get("employee_id").trim();
   const result = document.getElementById("login-result");
-  const employee = sharedEmployee(orderId, employeeId) || employees[employeeId];
-
-  if (!employee || employee.orderId !== orderId) {
-    showNotice(result, "error", "登入失敗", "未找到該員工賬號，請確認訂單 / 項目和員工 ID。");
+  const found = identify(clientId, no);
+  if (!found || !formData.get("password").trim()) {
+    showNotice(result, "error", "登入失敗", "請核對企業、員工編號及密碼。");
     return;
   }
-  if (!password) {
-    showNotice(result, "error", "登入失敗", "請輸入密碼。");
-    return;
+  session = { clientId, no, id: found.person.id, name: found.person.name };
+  event.currentTarget.elements.password.value = "";
+  result.hidden = true;
+  const number = entryQuery.get("order");
+  if (number) {
+    const link = found.links.find(l => l.order.order_id === number);
+    const token = entryQuery.get("token");
+    if (link && (!token || token === (link.order.registration_token || MeasureWorkflow.registrationToken(number)))) return openOrder(number);
+    return showChoices("原連結已失效或你未參與該訂單。");
   }
-
-  currentEmployee = employee;
-  resetFlowForEmployee(employee);
-  if (employee.signatureConfirmation?.confirmStatus === "confirmed") {
-    confirmedData = { ...employee.signatureConfirmation, employee };
-    renderSummary(document.getElementById("locked-summary"), confirmedData, true);
-    showNotice(result, "success", "登入成功", "服裝確認已完成，您可查看售後申請或前往量身預約。");
-    window.setTimeout(() => switchView("orders"), 350);
-    return;
-  }
-  showNotice(result, "success", "登入成功", "請選擇訂單進行服裝確認或量身預約。");
-  window.setTimeout(() => switchView("orders"), 350);
+  showChoices("", entryQuery.get("section") === "service" ? "service" : "orders");
 });
 
+document.getElementById("registration-client-select").addEventListener("change", renderUnits);
 document.getElementById("registration-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const data = Object.fromEntries(new FormData(event.currentTarget));
   const result = document.getElementById("registration-result");
-  const store = loadSharedAdminStore() || MeasureWorkflow.seedStore();
-  const orderId = String(data.registration_order_id || "").trim();
+  const db = directory();
+  const client = db.clients.find(c => c.id === data.registration_client_id && c.active);
   const employeeId = String(data.registration_employee_id || "").trim();
   const name = String(data.registration_name || "").trim();
   const gender = String(data.registration_gender || "").trim();
@@ -716,31 +1032,36 @@ document.getElementById("registration-form").addEventListener("submit", (event) 
   const weight = Number(data.registration_weight_kg);
   const phone = String(data.registration_phone || "").trim();
   const email = String(data.registration_email || "").trim();
-  const order = store.orders?.find((item) => item.order_id === orderId);
-  const departments = store.departments || [];
   let error = "";
-  if (!order || (order.registration_token && order.registration_token !== new URLSearchParams(window.location.search).get("token") && new URLSearchParams(window.location.search).get("register") === "1")) error = "註冊連結無效，請從登入頁選擇「新員工註冊」。";
+  if (!client || (entryClient() && client.id !== entryClient())) error = "請重新選擇所屬企業。";
   else if (!employeeId || !name) error = "請填寫員工編號和姓名。";
   else if (!["男", "女"].includes(gender)) error = "請選擇性別。";
-  else if (!departments.includes(department)) error = "請選擇後台已配置的部門。";
+  else if (!client.org.some(o => o.unit === department)) error = "請選擇所屬單位。";
   else if (!Number.isInteger(height) || height < 50 || height > 250) error = "身高需為 50-250 cm 的整數。";
   else if (!Number.isFinite(weight) || weight < 20 || weight > 300) error = "體重需為 20-300 kg。";
   else if (!/^\+(86\d{11}|852[5-9]\d{7}|8536\d{7})$/.test(phone)) error = "聯絡電話需使用 +86、+852 或 +853，且格式正確。";
   else if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) error = "請輸入正確的電子郵箱格式。";
-  else if ((store.employees || []).some((item) => item.order_id === orderId && String(item.employee_id).toLowerCase() === employeeId.toLowerCase())) error = "此訂單的員工編號已註冊。";
+  const existing = client && identify(client.id, employeeId)?.person;
+  if (!error && existing && (!existing.id || existing.registered_at)) error = "此企業已有該員工編號，請返回登入。";
+  if (!error && existing && (existing.name !== name || existing.gender !== gender || existing.unit !== department || (existing.phone && existing.phone !== phone))) {
+    error = "資料與企業檔案不符，請核對或聯絡管理員。";
+  }
   if (error) {
     showNotice(result, "error", "註冊未完成", error);
     return;
   }
-  store.employees ||= [];
-  store.employees.push({
-    id: clientUid("E"), employee_id: employeeId, name, gender, height_cm: String(height), weight_kg: String(weight), unit_name: department,
-    phone, email, order_id: orderId, verification_status: "unverified", signature_confirmation: null, registered_at: nowClientText(), registration_source: registrationQuery.get("register") === "1" ? "employee_qr" : "employee_self",
-  });
-  localStorage.setItem(sharedAdminStoreKey, JSON.stringify(MeasureWorkflow.normalize(store)));
-  renderSharedOrderOptions();
+  try {
+    const person = existing
+      ? db.staff.find(p => p.id === existing.id && p.client === client.id)
+      : OrderModel.enroll(db, client, null, { no: employeeId, name, gender, unit: department });
+    Object.assign(person, { height_cm: String(height), weight_kg: String(weight), phone, email, registered_at: nowClientText() });
+    storage.setItem(directoryKey, JSON.stringify(db));
+  } catch {
+    return showNotice(result, "error", "註冊未完成", "請核對企業檔案或聯絡管理員。");
+  }
+  result.hidden = true;
   event.currentTarget.reset();
-  document.querySelector('[name="order_id"]').value = orderId;
+  document.querySelector('[name="client_id"]').value = client.id;
   document.querySelector('[name="employee_id"]').value = employeeId;
   showNotice(document.getElementById("login-result"), "success", "註冊成功", "資料已保存，請輸入任意非空密碼登入。初始密碼可使用員工編號。 ");
   switchView("login");
@@ -757,7 +1078,9 @@ document.getElementById("client-order-cards").addEventListener("click", (event) 
     return;
   }
   if (event.target.closest("[data-open-confirmation]")) {
-    if (currentEmployee?.signatureConfirmation?.confirmStatus === "confirmed") switchView("locked");
+    syncClientOrderProgress();
+    if (!currentEmployee) return;
+    if (currentEmployee.confirmed || currentEmployee.closed) switchView("locked");
     else switchView("flow");
   }
 });
@@ -771,7 +1094,11 @@ document.getElementById("client-appointment-slots").addEventListener("click", (e
   const slotButton = event.target.closest("[data-select-appointment-slot]");
   if (slotButton) {
     appointmentSelectorState.slotId = slotButton.dataset.selectAppointmentSlot;
-    renderClientAppointments();
+    event.currentTarget.querySelectorAll("[data-select-appointment-slot]").forEach(button => {
+      button.classList.toggle("is-selected", button === slotButton);
+      button.setAttribute("aria-pressed", String(button === slotButton));
+    });
+    event.currentTarget.querySelector("[data-confirm-appointment]").disabled = false;
     return;
   }
   if (event.target.closest("[data-open-appointment-calendar]")) {
@@ -862,7 +1189,7 @@ document.getElementById("client-appointment-records").addEventListener("click", 
 
 document.querySelector('[name="is_pregnant"]').addEventListener("change", (event) => {
   const isPregnant = event.target.value === "yes";
-  document.querySelector(".info-measure-fields").hidden = isPregnant;
+  document.querySelector("#confirm-form .info-measure-fields").hidden = isPregnant;
   document.getElementById("pregnant-tip").hidden = !isPregnant;
 });
 
@@ -991,13 +1318,16 @@ document.getElementById("submit-signature").addEventListener("click", () => {
     showNotice(flowResult, "error", "請核對服裝數量", escapeClientHtml(error));
     return;
   }
-  confirmedData = {
+  const confirmedData = {
     ...data,
     signatureImage: canvas.toDataURL("image/png"),
     signedAt: new Date().toLocaleString("zh-HK", { hour12: false }),
     confirmStatus: "confirmed",
   };
-  persistSignatureConfirmation(confirmedData);
+  if (!persistSignatureConfirmation(confirmedData)) {
+    syncClientOrderProgress();
+    return;
+  }
   renderSummary(document.getElementById("completed-summary"), confirmedData, true);
   renderSummary(document.getElementById("locked-summary"), confirmedData, true);
   setFlowPage(4);
@@ -1006,29 +1336,43 @@ document.getElementById("submit-signature").addEventListener("click", () => {
 document.getElementById("check-employee").addEventListener("click", () => {
   const form = document.getElementById("reset-form");
   const formData = new FormData(form);
-  const orderId = formData.get("reset_order_id").trim();
+  const clientId = formData.get("reset_client_id");
   const employeeId = formData.get("reset_employee_id").trim();
   const result = document.getElementById("reset-result");
-  const employee = sharedEmployee(orderId, employeeId) || employees[employeeId];
+  const employee = identify(clientId, employeeId)?.person;
 
-  if (!employee || employee.orderId !== orderId) {
+  if (!employee) {
     showNotice(result, "error", "未找到員工", "未找到該員工賬號，請聯絡管理員。");
     return;
   }
 
-  document.getElementById("masked-phone").querySelector("strong").textContent = employee.maskedPhone;
+  document.getElementById("masked-phone").querySelector("strong").textContent = maskPhone(employee.phone);
   result.hidden = true;
   setResetPage(1);
 });
 
-renderSharedOrderOptions();
-renderRegistrationOptions();
-const registrationQuery = new URLSearchParams(window.location.search);
-if (registrationQuery.get("register") === "1") {
-  const orderId = registrationQuery.get("order") || "";
-  const order = registrationOrder(orderId);
-  if (order && (!registrationQuery.get("token") || registrationQuery.get("token") === (order.registration_token || MeasureWorkflow.registrationToken(order.order_id)))) openRegistration(orderId);
-  else openRegistration();
+try {
+  initializeData();
+  if (isDemo) addDemoHistory(directory(), loadSharedAdminStore());
+  renderCompanies();
+  const entry = document.getElementById("demo-entry");
+  entry.hidden = !!entryClient() || isDemo;
+  if (isDemo) {
+    const form = document.getElementById("login-form");
+    form.elements.client_id.value = "BOC";
+    form.elements.employee_id.value = "0017";
+    form.elements.password.value = "demo";
+    document.getElementById("login-title").textContent = "中銀多訂單示例";
+    document.querySelector("#view-login .section-head p:last-child").textContent = "已填入示例帳號，資料只保留在此分頁。";
+    entry.hidden = false;
+    entry.href = "./";
+    entry.textContent = "返回一般登入";
+  }
+  if (entryQuery.get("register") === "1") openRegistration();
+} catch (error) {
+  document.getElementById("login-form").hidden = true;
+  document.getElementById("demo-entry").hidden = true;
+  showNotice(document.getElementById("login-result"), "error", "未能載入企業資料", escapeClientHtml(error.message));
 }
 
 document.getElementById("send-code").addEventListener("click", (event) => {
@@ -1078,18 +1422,17 @@ document.getElementById("back-login").addEventListener("click", () => {
   switchView("login");
 });
 
-resetFlowForEmployee(employees.EMP001);
-
 function renderWorkflow(labels, completed, title) {
   return `<section class="workflow"><h3>${title}</h3><p>${completed === labels.length ? "全部完成" : `下一步：${labels[completed]}`}</p><ol>${labels.map((label, index) => `<li class="${index < completed ? "done" : index === completed ? "next" : ""}" ${index === completed ? 'aria-current="step"' : ""}><span>${index < completed ? "✓" : index + 1}</span><div>${label}<small>${index < completed ? "已完成" : index === completed ? "待完成" : "待開始"}</small></div></li>`).join("")}</ol></section>`;
 }
 function openClientAfterSale() {
   if (!currentEmployee) return switchView("login");
   const store = loadSharedAdminStore();
-  const employee = store.employees.find(item => item.employee_id === currentEmployee.employeeId && item.order_id === currentEmployee.orderId);
-  if (!employee) return showAppointmentModal("無法提交", "請聯絡門市核對員工資料。");
-  const garments = MeasureWorkflow.afterSaleGarments(store, employee);
+  const link = activeLink(store);
+  if (!link) return;
+  const garments = MeasureWorkflow.afterSaleGarments(store, EmployeeOrders.afterSaleEmployee(link));
   document.getElementById("client-after-sale-form").reset();
+  document.getElementById("client-after-sale-title").textContent = link.order.company_name + " · 售後及改衫";
   document.getElementById("client-after-sale-error").textContent = "";
   document.getElementById("client-return-items").innerHTML = garments.length ? garments.map(item => `
     <div class="return-item" data-return-garment="${escapeClientHtml(item.id)}">
@@ -1104,15 +1447,20 @@ document.addEventListener("click", event => {
   const detailButton = event.target.closest("[data-open-after-sale]");
   if (detailButton) {
     selectedAfterSaleId = detailButton.dataset.openAfterSale;
+    selectedAfterSaleOrderId = detailButton.dataset.serviceOrder;
     afterSaleListScrollY = window.scrollY;
     switchView("after-sale-detail");
     document.getElementById("after-sale-detail-title").focus({preventScroll: true});
   }
   if (event.target.closest("[data-back-after-sales]")) {
-    switchView("orders");
-    const selected = [...document.querySelectorAll("[data-open-after-sale]")].find(button => button.dataset.openAfterSale === selectedAfterSaleId);
+    const previousId = selectedAfterSaleId;
+    const previousOrder = selectedAfterSaleOrderId;
+    const previousY = afterSaleListScrollY;
+    if (currentEmployee) switchView("orders");
+    else showChoices("", "service");
+    const selected = [...document.querySelectorAll(".view.is-active [data-open-after-sale]")].find(button => button.dataset.openAfterSale === previousId && button.dataset.serviceOrder === previousOrder);
     selected?.focus({preventScroll: true});
-    window.scrollTo({top: afterSaleListScrollY, behavior: "instant"});
+    window.scrollTo({top: previousY, behavior: "instant"});
   }
   if (event.target.closest("[data-start-after-sale]")) openClientAfterSale();
   if (event.target.closest("[data-close-client-after-sale]")) document.getElementById("client-after-sale-dialog").close();
@@ -1125,7 +1473,7 @@ document.getElementById("client-after-sale-form").addEventListener("submit", eve
   event.preventDefault();
   if (!currentEmployee) return;
   const form = event.currentTarget;
-  const { employeeId, orderId } = currentEmployee;
+  const { key } = currentEmployee;
   const selected = [...form.querySelectorAll("[data-return-garment]")].filter(row => row.querySelector(".return-check").checked).map(row => {
     return { garment_id: row.dataset.returnGarment, quantity: row.querySelector(".return-quantity").valueAsNumber, demand: row.querySelector(".return-demand").value.trim() };
   });
@@ -1138,8 +1486,10 @@ document.getElementById("client-after-sale-form").addEventListener("submit", eve
     const dialog = form.closest("dialog");
     if (!dialog.open) return;
     const store = loadSharedAdminStore();
-    const employee = store?.employees.find(item => item.employee_id === employeeId && item.order_id === orderId);
-    const items = employee && MeasureWorkflow.validateAfterSaleItems(MeasureWorkflow.afterSaleGarments(store, employee), selected);
+    const link = activeLink(store);
+    if (!link || link.key !== key) return;
+    const employee = link.employee;
+    const items = MeasureWorkflow.validateAfterSaleItems(MeasureWorkflow.afterSaleGarments(store, EmployeeOrders.afterSaleEmployee(link)), selected);
     if (!items) {
       document.getElementById("client-after-sale-error").textContent = "可售後產品或額度已變動，請重新開啟申請選擇服裝。";
       return;
@@ -1148,22 +1498,38 @@ document.getElementById("client-after-sale-form").addEventListener("submit", eve
     const record = {id: clientUid("AS"), employee_id: employee.employee_id, employee_name: employee.name, employee_gender: employee.gender, employee_unit: employee.unit_name, order_id: employee.order_id, items, remark: document.getElementById("client-return-remark").value.trim(), status: "提交售後", source: "employee", created_at: createdAt, updated_at: createdAt, status_history: [{status: "提交售後", changed_at: createdAt, operator: employee.name}]};
     store.afterSales ||= [];
     store.afterSales.push(record);
-    localStorage.setItem(sharedAdminStoreKey, JSON.stringify(store));
+    saveRecord(store, link);
     dialog.close();
     renderClientOrders();
     showAppointmentModal("售後申請已提交", "請將所選服裝帶到門市，門市同事將現場核對並簽收。");
   });
 });
 function syncClientOrderProgress() {
-  if (!currentEmployee) return;
-  const updated = sharedEmployee(currentEmployee.orderId, currentEmployee.employeeId);
-  if (updated) currentEmployee = updated;
+  if (!session) return;
+  const store = loadSharedAdminStore();
+  if (!currentEmployee) {
+    if (refreshAccount(store)) {
+      renderChoices(store);
+      if (document.getElementById("view-after-sale-detail").classList.contains("is-active")) renderClientAfterSaleDetail();
+    }
+    return;
+  }
+  const link = activeLink(store);
+  if (!link) return;
+  const updated = asEmployee(link, store);
+  const changed = updated.confirmed !== currentEmployee.confirmed || updated.closed !== currentEmployee.closed;
+  if (changed) {
+    drafts.delete(link.key);
+    return openOrder(updated.orderId);
+  }
+  currentEmployee = updated;
+  renderOrderHeading(link);
   renderClientOrders();
   if (document.getElementById("view-appointments").classList.contains("is-active")) renderClientAppointments();
   if (document.getElementById("view-after-sale-detail").classList.contains("is-active")) renderClientAfterSaleDetail();
 }
 window.addEventListener("storage", event => {
-  if (event.key === sharedAdminStoreKey) syncClientOrderProgress();
+  if (event.storageArea === storage && [sharedAdminStoreKey, directoryKey, null].includes(event.key)) syncClientOrderProgress();
 });
 window.addEventListener("focus", syncClientOrderProgress);
 document.addEventListener("visibilitychange", () => {
