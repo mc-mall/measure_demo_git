@@ -626,6 +626,12 @@ function normalizeEmployee(data, orderId, employeeId) {
 }
 
 function renderEmployee(employee) {
+  if (isWorkspace()) {
+    employeeCard.hidden = false;
+    employeeCard.innerHTML = TailorDesk.profile(employee);
+    employeeCard.querySelector(".person-name").append(pinEmployee);
+    return;
+  }
   const rows = [
     ["姓名", employee.customer_name],
     ["員工編號", employee.employee_id],
@@ -679,16 +685,27 @@ function renderArchivePicker() {
   if (!entries.some(({record}) => record.measurement_id === state.archiveId)) {
     state.archiveId = entries[0]?.record.measurement_id || "";
   }
-  document.getElementById("archive-count").textContent = `共 ${entries.length} 個版本`;
+  document.getElementById("archive-count").textContent = `共 ${entries.length} ${isWorkspace() ? "份" : "個版本"}`;
   archiveOptions.innerHTML = entries.map(entry => `<label class="archive-option">
     <input type="radio" name="archive-version" value="${escapeHtml(entry.record.measurement_id)}" ${entry.record.measurement_id === state.archiveId ? "checked" : ""} />
-    ${archiveMetadata(entry)}
+    ${isWorkspace() ? TailorDesk.version(entry,entry === entries[0]) : archiveMetadata(entry)}
   </label>`).join("") || '<p class="roster-empty">目前沒有量體檔案，可錄入第一份。</p>';
   for (const mode of ["edit", "copy"]) {
     archivePicker.querySelector(`[data-archive-action="${mode}"]`).disabled = !state.archiveId;
   }
   archivePicker.querySelector('[data-archive-action="resume"]').hidden = !workspace.drafts.has(employeeKey(state.employee.order_id, state.employee.employee_id));
   document.getElementById("open-archive-history").disabled = !entries.length;
+  showArchiveDetails(entries);
+}
+
+function showArchiveDetails(entries) {
+  const current = entries.find(entry => entry.record.measurement_id === state.archiveId);
+  archivePicker.querySelector('[data-archive-action="edit"] span').textContent =
+    isWorkspace() && current ? `修改 V${current.version}` : "修改檔案";
+  if (isWorkspace()) {
+    const prior = archivePicker.querySelector('[data-preview-product][aria-pressed="true"]');
+    TailorDesk.preview(current, fieldGroups, prior?.textContent);
+  }
 }
 
 function isWorkspace() {
@@ -701,13 +718,17 @@ function syncWorkspaceLayout() {
   const active = isWorkspace();
   if (active === shell.classList.contains("is-workspace")) return;
   shell.classList.toggle("is-workspace", active);
+  document.getElementById("order-label").textContent = active ? "當前訂單" : "訂單 / 項目 ID";
+  const historyButton = document.getElementById("open-archive-history");
+  archivePicker.querySelector(active ? ".archive-heading" : ".archive-actions").append(historyButton);
+  if (state.employee) renderEmployee(state.employee);
   document.querySelectorAll(".workspace-only").forEach(element => { element.hidden = !active; });
   document.getElementById("stepper").hidden = active;
   document.getElementById("employee-query-label").textContent = active ? "查詢員工" : "員工編號";
   employeeQuery.required = !active;
   employeeQuery.placeholder = active ? "輸入員工編號或姓名" : "";
   if (active) {
-    header.insertBefore(tailorTools, document.getElementById("session-chip"));
+    header.insertBefore(tailorTools, header.querySelector(".desk-user"));
     garmentTabs.before(employeeCard);
     document.querySelector(".workspace-empty").after(archivePicker);
     orderSelect.value = state.employee?.order_id || orderSelect.value || (orderSelect.options.length === 2 ? orderSelect.options[1].value : "");
@@ -721,6 +742,16 @@ function syncWorkspaceLayout() {
     employeeQuery.value = state.employee?.employee_id || "";
   }
 }
+
+for (const element of document.querySelectorAll("[data-icon]")) {
+  element.insertAdjacentHTML("afterbegin",TailorDesk.icon(element.dataset.icon));
+}
+const deskToggle = document.getElementById("desk-toggle");
+deskToggle.addEventListener("click", () => {
+  const hidden = document.querySelector(".app-shell").classList.toggle("rail-hidden");
+  deskToggle.setAttribute("aria-expanded",String(!hidden));
+  deskToggle.setAttribute("aria-label",hidden ? "展開員工名單" : "收起員工名單");
+});
 
 function employeeKey(orderId, employeeId) {
   return JSON.stringify([orderId, employeeId]);
@@ -768,9 +799,10 @@ function renderRoster() {
     else if (draft?.hasInput) status = "草稿";
     return `<button type="button" class="roster-employee" data-employee-id="${escapeHtml(employee.employee_id)}" aria-pressed="${active}">
       <span class="roster-name">${escapeHtml(employee.name || "未填寫姓名")}</span>
-      <span class="roster-id">${escapeHtml(employee.employee_id)}</span>
+      <span class="roster-id">#${escapeHtml(employee.employee_id)}</span>
+      <span class="roster-dept">${escapeHtml(employee.unit_name || "未填寫部門")}</span>
       ${pinned ? '<span class="roster-pin" aria-label="已置頂" title="已置頂">★</span>' : ""}
-      <span class="roster-status" data-status="${status}">${status}</span>
+      <span class="roster-status" data-status="${status}">${measured && status === "已錄入" ? TailorDesk.icon("check") : ""}${status}</span>
     </button>`;
   }).join("") || `<p class="roster-empty">${!orderId ? "請先選擇訂單。" : workspace.query ? "沒有符合查詢條件的員工。" : "此訂單暫無員工。"}</p>`;
   if (focusedId) [...roster.querySelectorAll("button")].find(button => button.dataset.employeeId === focusedId)?.focus({ preventScroll: true });
@@ -782,7 +814,8 @@ function renderWorkspace() {
   const pinned = employee && workspace.pins.has(employeeKey(employee.order_id, employee.employee_id));
   pinEmployee.hidden = !employee;
   pinEmployee.setAttribute("aria-pressed", String(Boolean(pinned)));
-  pinEmployee.textContent = pinned ? "★ 取消置頂" : "☆ 置頂員工";
+  pinEmployee.innerHTML = TailorDesk.icon("pin") + (pinned ? "取消置頂" : "置頂");
+  document.getElementById("desk-title").textContent = state.page === 9 ? "核對量體資料" : state.page === 8 ? "量體完成" : state.operation ? "量體錄入" : "員工檔案";
   document.querySelector(".workspace-empty").hidden = Boolean(employee);
   document.querySelector(".workspace-actions").hidden = !state.operation || state.page === 8;
   const context = document.getElementById("workspace-archive-context");
@@ -831,6 +864,7 @@ function openLocalEmployee(raw, orderId, employeeId) {
   rememberWorkspaceEmployee();
   state.employee = normalizeEmployee(raw, orderId, employeeId);
   state.archiveId = "";
+  document.getElementById("archive-preview").replaceChildren();
   state.operation = null;
   state.lockedRecord = null;
   workspace.entryPage = null;
@@ -1086,6 +1120,7 @@ function resetForNextRecord() {
   TailorProducts.reset();
   state.employee = null;
   state.archiveId = "";
+  document.getElementById("archive-preview").replaceChildren();
   state.operation = null;
   state.lockedRecord = null;
   workspace.entryPage = null;
@@ -1431,6 +1466,7 @@ workspaceScreen.addEventListener("change", () => setPage(state.page));
 
 archiveOptions.addEventListener("change", event => {
   state.archiveId = event.target.value;
+  showArchiveDetails(visibleArchives());
 });
 archivePicker.addEventListener("click", event => {
   const button = event.target.closest("[data-archive-action]");
@@ -1460,6 +1496,10 @@ employeeCard.addEventListener("click", event => {
   if (!mode || !state.employee || shouldUseServerApi()) return;
   const {height_cm, weight_kg, department} = state.employee;
   const editSize = mode === "size";
+  const contacts = document.getElementById("desk-contacts");
+  contacts.hidden = !isWorkspace();
+  contacts.textContent = [state.employee.customer_name, state.employee.employee_id, state.employee.branch,
+    state.employee.phone, state.employee.email].filter(Boolean).join(" · ");
   document.getElementById("employee-edit-title").textContent = editSize ? "修改身高體重" : "修改部門";
   document.getElementById("employee-size-fields").hidden = !editSize;
   document.getElementById("employee-department-field").hidden = editSize;
@@ -1499,6 +1539,7 @@ employeeEditForm.addEventListener("submit", event => {
     const mode = Object.hasOwn(data, "department") ? "department" : "size";
     employeeEditor.close();
     renderEmployee(state.employee);
+    if (isWorkspace()) renderWorkspace();
     employeeCard.querySelector(`[data-edit-profile="${mode}"]`)?.focus({preventScroll: true});
     if (state.page === 9) renderSummary(document.getElementById("summary-card"), buildRecord());
     showToast("員工資料已保存");

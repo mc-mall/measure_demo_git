@@ -597,7 +597,7 @@ function afterSaleItemSummary(record) {
 }
 
 function afterSaleStatusLabel(record) {
-  return record.source === "admin" && record.status === "門市收貨" ? "已簽收" : (record.status || "未記錄");
+  return ["admin", "tailor"].includes(record.source) && record.status === "門市收貨" ? "已簽收" : (record.status || "未記錄");
 }
 
 function afterSaleDateKey(value) {
@@ -763,7 +763,7 @@ function generateAlterationTasksFromAfterSale(recordId) {
       const now = nowText();
       const taskId = `ALT${now.replace(/[^0-9]/g, "").slice(0, 12)}${String((store.alterationTasks || []).length + created + 1).padStart(3, "0")}`;
       const barcode = `ALT-${taskId.slice(3)}-01`;
-      const task = { id: taskId, source_after_sale_id: record.id, source_after_sale_item_key: key, employee_id: record.employee_id, employee_name: record.employee_name, employee_gender: record.employee_gender, employee_unit: record.employee_unit, order_id: record.order_id, store_name: record.employee_unit || "门市", type: "普通改衣", status: "待分配", location: record.employee_unit || "门市", tailor_org: "", tailor_name: "", requires_fee: false, fee_amount: "", paid: false, created_by: currentUser.username, created_at: now, updated_at: now, items: [{ id: `${taskId}-01`, barcode, sku_id: item.garment_id, garment_name: item.garment_name, quantity: 1, alteration: item.demand, status: "待分配", location: record.employee_unit || "门市", completed: false, anomaly: false }], handovers: [{ id: uid("HOV"), type: "门市收衣", from: record.employee_name, to: record.employee_unit || "门市", operator: currentUser.username, operator_id: currentUser.id, handover_at: now, location: record.employee_unit || "门市", expected_quantity: 1, actual_quantity: 1, barcodes: [barcode], remark: `由售后单 ${record.id} 签收明细拆分` }], anomalies: [], history: [{ action: `由售后单 ${record.id} 拆分生成`, operator: currentUser.username, operator_id: currentUser.id, at: now }] };
+      const task = MCPrint.makeTask(record, item, key, taskId, barcode, now, currentUser, uid("HOV"));
       store.alterationTasks ||= [];
       store.alterationTasks.unshift(task);
       created += 1;
@@ -896,29 +896,20 @@ function updateAlterationSelection() {
   }
 }
 
-function alterationBarcodePattern(value) {
-  let pattern = "101";
-  for (const char of String(value || "")) {
-    const bits = char.charCodeAt(0).toString(2).padStart(8, "0");
-    pattern += bits.split("").map(bit => bit === "1" ? "11" : "0").join("") + "0";
-  }
-  return `${pattern}101`;
-}
-
 function printAlterationBarcodes() {
-  const tasks = (loadStore().alterationTasks || []).filter(task => alterationSelection.has(task.id));
+  const store = loadStore();
+  const tasks = (store.alterationTasks || []).filter(task => alterationSelection.has(task.id));
   const labels = tasks.flatMap(task => (task.items || []).map(item => ({ task, item })));
   if (!labels.length) return showToast("请先选择要打印的改衣任务。");
   const popup = window.open("", "alteration-barcode-print", "width=900,height=700");
   if (!popup) return showToast("浏览器阻止了打印预览窗口，请允许弹窗后重试。");
-  const labelMarkup = labels.map(({ task, item }) => {
-    const location = task.store_name || task.employee_unit || "门市";
-    const employee = [task.employee_id, task.employee_name].filter(Boolean).join(" ");
-    const pattern = alterationBarcodePattern(item.barcode);
-    const bars = [...pattern].map(bit => `<i class="${bit === "1" ? "is-dark" : ""}"></i>`).join("");
-    return `<article class="label"><div class="label-head"><span>${escapeHtml(location)}</span><strong>${escapeHtml(employee)}</strong></div><div class="label-change"><strong>${escapeHtml(item.garment_name)}：</strong>${escapeHtml(item.alteration)}</div><div class="barcode"><div class="barcode-bars" aria-label="条码 ${escapeHtml(item.barcode)}">${bars}</div><div class="barcode-value">${escapeHtml(item.barcode)}</div></div><div class="label-foot"><span>任务 ${escapeHtml(task.id)}</span><span>${escapeHtml(item.sku_id || "")} · 1 件</span></div></article>`;
-  }).join("");
-  popup.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>改衣条码打印</title><style>@page{size:auto;margin:10mm}*{box-sizing:border-box}body{margin:0;color:#111;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif}.toolbar{padding:12px 0;text-align:right}.toolbar button{border:1px solid #c9d1e0;border-radius:6px;padding:7px 15px;background:#f4f6fa;color:#24324b;font:600 14px inherit;cursor:pointer}.labels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10mm 8mm}.label{min-height:58mm;border:1px solid #777;padding:6mm 7mm 4mm;break-inside:avoid;background:#fff}.label-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:15px;line-height:1.25}.label-head span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.label-head strong{flex:0 0 auto;font-weight:500;white-space:nowrap}.label-change{min-height:1.4em;margin-top:5mm;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:1.4}.label-change strong{font-weight:500}.barcode{margin:5mm auto 0;text-align:center}.barcode-bars{display:flex;width:82%;height:24mm;margin:0 auto;align-items:stretch;overflow:hidden}.barcode-bars i{display:block;flex:1 1 1px;min-width:1px;background:#fff}.barcode-bars i.is-dark{background:#111}.barcode-value{margin-top:1mm;font:700 18px/1.1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:2px;white-space:nowrap}.label-foot{display:flex;justify-content:space-between;gap:10px;margin-top:3mm;color:#656b75;font-size:10px;line-height:1.2}.label-foot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media print{.toolbar{display:none}.labels{gap:8mm 6mm}}</style></head><body><div class="toolbar"><button onclick="window.print()">打印</button></div><main class="labels">${labelMarkup}</main></body></html>`);
+  const labelMarkup = labels.map(({ task, item }) =>
+    MCPrint.label(task, item, store.afterSales?.find(record => record.id === task.source_after_sale_id)).outerHTML
+  ).join("");
+  popup.document.write(`<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><title>改衣標籤</title>
+    <link rel="stylesheet" href="${new URL("../shared/ticket.css", location.href).href}">
+    <style>main{display:grid;grid-template-columns:repeat(2,1fr);gap:6mm}@media print{button{display:none}}</style>
+    </head><body><button onclick="window.print()">打印</button><main>${labelMarkup}</main></body></html>`);
   popup.document.close();
   popup.focus();
   popup.setTimeout(() => popup.print(), 300);

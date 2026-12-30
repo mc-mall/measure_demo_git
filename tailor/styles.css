@@ -670,140 +670,8 @@ button:disabled {
 .product-summary > div { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; padding: 10px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
 .product-summary small { grid-column: 1 / -1; color: var(--muted); }
 
-/* Landscape measurement workspace */
-.is-workspace {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100vh;
-  height: 100dvh;
-  min-height: 500px;
-  box-shadow: none;
-}
-
-.is-workspace .app-header {
-  align-items: center;
-  padding: 14px 24px;
-}
-
-.is-workspace .tailor-tools {
-  margin-inline-start: auto;
-  padding: 0;
-}
-
-.is-workspace .tailor-tools button {
-  flex: none;
-  min-height: 42px;
-  padding-inline: 14px;
-  border-color: rgb(255 255 255 / 40%);
-  background: rgb(255 255 255 / 12%);
-  color: white;
-}
-
-.is-workspace .measurement-layout {
-  display: grid;
-  grid-template-columns: clamp(248px, 25vw, 304px) minmax(0, 1fr);
-  flex: 1;
-  min-height: 0;
-}
-
-.is-workspace .employee-lookup {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: 20px 16px 0;
-  border-right: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.is-workspace .employee-lookup .section-head,
-.is-workspace .button-row,
-.is-workspace .measurement-body .section-head p {
-  display: none;
-}
-
-.is-workspace .employee-lookup .field-grid { grid-template-columns: 1fr; }
-.is-workspace .employee-lookup select { min-width: 0; text-overflow: ellipsis; }
-.is-workspace #employee-form button { background: var(--blue); border-color: var(--blue); color: white; }
-
-.employee-roster {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  margin-top: 18px;
-  border-top: 1px solid var(--line);
-}
-
-.roster-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 0 8px;
-}
-
-.roster-heading h3 { margin: 0; font-size: 15px; }
-.roster-heading span, .roster-id, .roster-empty { color: var(--muted); font-size: 13px; }
-.roster-list { overflow: auto; overscroll-behavior: contain; padding: 3px 3px 14px; }
-.roster-empty { margin: 0; padding: 14px 10px; background: var(--page); border-radius: 8px; line-height: 1.5; }
-
-.roster-employee {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "name pin" "id status";
-  align-items: center;
-  gap: 4px 8px;
-  width: 100%;
-  min-height: 58px;
-  margin-bottom: 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: white;
-  color: var(--ink);
-  text-align: left;
-}
-
-.roster-employee[aria-pressed="true"] { border-color: var(--blue); background: #edf5ff; }
-.roster-name { grid-area: name; font-weight: 750; overflow-wrap: anywhere; }
-.roster-id { grid-area: id; overflow-wrap: anywhere; }
-.roster-pin { grid-area: pin; justify-self: end; color: var(--amber); }
-.roster-status { grid-area: status; justify-self: end; color: var(--muted); font-size: 12px; }
-.roster-status[data-status="錄入中"] { color: var(--blue-dark); }
-.roster-status[data-status="草稿"] { color: var(--amber); }
-.roster-status[data-status="已錄入"] { color: var(--green); }
-
-.is-workspace .measurement-content {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  min-width: 0;
-  min-height: 0;
-}
-
-.workspace-profile {
-  padding: 14px 24px 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.profile-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  margin-bottom: 8px;
-}
-
-.profile-heading h2 { margin: 0; font-size: 18px; }
-.profile-heading button { min-height: 44px; padding-inline: 14px; }
-.profile-heading button[aria-pressed="true"] { border-color: #ecd096; background: #fff8e8; color: var(--amber); }
-.workspace-profile .employee-card { margin: 0 0 12px; padding: 0; border: 0; }
-.workspace-profile .info-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-.workspace-profile .info-grid div { padding: 6px 8px; background: #f8fafc; }
-.workspace-profile .info-grid .employee-email { grid-column: span 2; }
-.workspace-profile .info-grid strong { font-size: 14px; }
+/* Landscape measurement forms. The shell and archive panels are in workspace.css. */
+.roster-empty { margin: 0; padding: 14px 10px; background: var(--page); border-radius: 8px; line-height: 1.5; color:var(--muted); font-size:13px; }
 .is-workspace .product-tabs button { min-height: 44px; min-width: 78px; font-weight: 700; }
 
 .is-workspace .measurement-body {
@@ -857,7 +725,7 @@ button:disabled {
 .employee-edit-actions { margin-top: 8px; }
 .employee-edit-actions button { min-height: 44px; }
 .archive-picker { margin-top: 16px; }
-.is-workspace .archive-picker { margin: 0; padding: 18px 24px 24px; }
+
 
 .archive-heading {
   display: flex;

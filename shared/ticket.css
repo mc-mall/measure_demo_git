@@ -1,0 +1,46 @@
+.mc-ticket {
+  box-sizing: border-box;
+  width: min(100%, 340px);
+  margin: auto;
+  padding: 12px;
+  background: white;
+  color: black;
+  line-height: 1.25;
+  font:
+    14px/1.3 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+  border: 1px solid #ccc;
+}
+.mc-ticket :is(strong, b, svg, svg + div) {
+  display: block;
+  text-align: center;
+}
+.mc-ticket strong {
+  font-size: 24px;
+  line-height: 1.1;
+}
+.mc-ticket svg {
+  width: 100%;
+  height: 58px;
+  margin: 6px 0;
+}
+.mc-ticket b {
+  margin-top: 8px;
+  font-size: 16px;
+}
+.mc-ticket :is(b + div, section, section + div) {
+  display: flex;
+  justify-content: space-between;
+  border-top: 2px solid;
+}
+.mc-ticket section {
+  font-size: 22px;
+  font-weight: 700;
+  padding: 3px 0;
+  gap: 8px;
+}
+.mc-ticket footer {
+  font-size: 13px;
+}

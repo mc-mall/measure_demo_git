@@ -4,11 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>MC 量體資料收集</title>
-    <link rel="stylesheet" href="./styles.css?v=20261126-compact-roster" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-desk" />
+    <link rel="stylesheet" href="./sale.css?v=20261230-print-list" />
+    <link rel="stylesheet" href="./workspace.css?v=20261230-desk" />
   </head>
   <body>
     <main class="app-shell">
       <header class="app-header">
+        <button type="button" class="desk-only" id="desk-toggle" aria-label="收起員工名單" aria-controls="desk-sidebar" aria-expanded="true" data-icon="rail"></button>
+        <h1 class="desk-only" id="desk-title">員工檔案</h1>
         <div class="brand">
           <div class="brand-mark">MC</div>
           <div>
@@ -16,11 +20,12 @@
             <h1>量體資料收集</h1>
           </div>
         </div>
-        <div class="session-chip" id="session-chip">未登入</div>
+        <div class="desk-user"><span class="desk-only" data-icon="user"></span><div class="session-chip" id="session-chip">未登入</div></div>
       </header>
 
       <div class="tailor-tools" id="tailor-tools" hidden>
-        <button type="button" class="secondary-action" id="open-measurement-dashboard">量體總覽</button>
+        <button type="button" class="secondary-action" id="printer-menu">打印機</button>
+        <button type="button" class="secondary-action" id="open-measurement-dashboard" data-icon="chart">量體總覽</button>
       </div>
 
       <ol class="stepper" id="stepper" aria-label="量體步驟">
@@ -60,6 +65,7 @@
                 <input name="password" type="password" autocomplete="current-password" required />
               </label>
             </div>
+            <label class="field"><span>雲打印機（選填 · 本機模擬）</span><select id="login-printer"></select></label>
             <button class="primary-action" type="submit">登入</button>
             <p class="measure-hint">本機演示賬號為 tailor-demo，密碼可輸入任意值。也可使用管理後台已建立的裁縫師賬號。</p>
           </form>
@@ -67,7 +73,15 @@
       </section>
 
       <div class="measurement-layout">
-      <section class="page employee-lookup" data-page="1">
+      <section class="page employee-lookup" data-page="1" id="desk-sidebar">
+        <div class="desk-only desk-brand">
+          <svg aria-hidden="true" viewBox="0 0 68 52">
+            <rect width="68" height="52" rx="12" fill="#105fa8"/>
+            <path fill="white" d="M9 9h10v24H9zm14 0h10v24H23zm14 0h22L48 21l11 12H37z"/>
+            <text x="34" y="44" font-size="9" fill="white" font-family="Arial,sans-serif" text-anchor="middle" font-style="italic" font-weight="900">MC SPORTS</text>
+          </svg>
+          <strong>澳設量體</strong>
+        </div>
         <div class="section-head">
           <p>Employee Lookup</p>
           <h2>員工基本資料</h2>
@@ -76,17 +90,18 @@
         <form class="form" id="employee-form">
           <div class="field-grid">
             <label class="field">
-              <span>訂單 / 項目 ID</span>
+              <span id="order-label">訂單 / 項目 ID</span>
+              <i class="desk-only order-symbol" data-icon="order"></i><i class="desk-only" data-icon="down"></i>
               <select name="order_id" id="order-select" required>
                 <option value="">請先登入後選擇訂單</option>
               </select>
             </label>
             <label class="field">
-              <span id="employee-query-label">員工編號</span>
+              <span id="employee-query-label">員工編號</span><i class="desk-only" data-icon="search"></i>
               <input name="employee_id" autocomplete="off" autocapitalize="off" required />
             </label>
           </div>
-          <button class="secondary-action" type="submit">查詢員工</button>
+          <button class="secondary-action" type="submit" aria-label="查詢員工" data-icon="next"><span>查詢員工</span></button>
         </form>
 
         <article class="employee-card" id="employee-card" hidden></article>
@@ -95,13 +110,18 @@
             <h3 id="archive-picker-title">量體檔案</h3>
             <span id="archive-count" role="status"></span>
           </div>
-          <div id="archive-options" class="archive-options" role="radiogroup" aria-label="選擇量體版本"></div>
+          <div class="archive-columns">
+            <div id="archive-options" class="archive-options" role="radiogroup" aria-label="選擇量體版本"></div>
+            <section id="archive-preview" class="desk-only" aria-label="所選量體檔案"></section>
+          </div>
           <div class="archive-actions">
-            <button type="button" class="secondary-action" data-archive-action="edit">修改檔案</button>
-            <button type="button" class="secondary-action" data-archive-action="copy">複製並修改</button>
-            <button type="button" class="primary-action" data-archive-action="new">錄入新檔案</button>
+            <button type="button" class="secondary-action" data-archive-action="edit" data-icon="edit"><span>修改檔案</span></button>
+            <button type="button" class="secondary-action" data-archive-action="copy" data-icon="copy">複製並修改</button>
+            <button type="button" class="secondary-action" id="employee-sales">售後單查詢</button>
+            <button type="button" class="secondary-action" id="open-sale">創建售後單</button>
+            <button type="button" class="primary-action" data-archive-action="new" data-icon="plus">錄入新檔案</button>
             <button type="button" class="secondary-action" data-archive-action="resume" hidden>繼續草稿</button>
-            <button type="button" class="secondary-action" id="open-archive-history">查看完整歷史</button>
+            <button type="button" class="secondary-action" id="open-archive-history" data-icon="history">查看完整歷史</button>
           </div>
         </section>
 
@@ -110,17 +130,15 @@
           <button class="primary-action" type="button" id="confirm-employee" disabled>確認並開始量體</button>
         </div>
         <div class="workspace-only employee-roster" hidden>
-          <div class="roster-heading"><h3>員工列表</h3><span id="roster-count" role="status"></span></div>
-          <div id="employee-roster" class="roster-list" role="group" aria-label="員工列表"></div>
+          <div class="roster-heading"><h3>員工名單</h3><span id="roster-count" role="status"></span></div>
+          <div id="employee-roster" class="roster-list" role="group" aria-label="員工名單"></div>
+          <small class="pin-note" data-icon="info">置頂設定按賬號及訂單保存在本機</small>
         </div>
       </section>
 
       <div class="measurement-content">
       <div class="workspace-only workspace-profile" hidden>
-        <div class="profile-heading">
-          <h2>員工基本資料</h2>
-          <button type="button" class="secondary-action" id="pin-employee" aria-pressed="false" hidden>置頂員工</button>
-        </div>
+        <button type="button" id="pin-employee" aria-pressed="false" hidden>置頂員工</button>
         <p id="workspace-archive-context" class="archive-context" hidden></p>
         <nav id="garment-tabs" class="product-tabs" aria-label="量體產品" hidden></nav>
       </div>
@@ -284,6 +302,7 @@
       <dialog class="tailor-dialog" id="employee-edit-dialog" aria-labelledby="employee-edit-title">
         <form class="form" id="employee-edit-form">
           <h2 id="employee-edit-title">修改員工資料</h2>
+          <div id="desk-contacts" hidden></div>
           <div class="field-grid" id="employee-size-fields">
             <label class="field"><span>身高（cm）</span><input type="number" name="height_cm" step="any" min="0" inputmode="decimal" /></label>
             <label class="field"><span>體重（kg）</span><input type="number" name="weight_kg" step="any" min="0" inputmode="decimal" /></label>
@@ -359,8 +378,22 @@
       <div class="toast" id="toast" role="status" hidden></div>
     </main>
 
-    <script src="../shared/workflow.js?v=20260916-appointment-names"></script>
+    <dialog class="tailor-dialog" id="sale-dialog" aria-labelledby="sale-title">
+      <form id="sale-form">
+        <header><div><h2 id="sale-title"></h2><div id="sale-person"></div></div><button type="button" class="secondary-action" id="sale-close">關閉</button></header>
+        <div id="sale-body"></div>
+        <footer><div id="sale-error" role="alert"></div><div class="sale-row">
+          <label class="field"><span>雲打印機 · 本機模擬</span><select id="sale-printer"></select></label>
+          <button id="sale-submit" class="primary-action"></button>
+        </div></footer>
+      </form>
+    </dialog>
+    <script src="../shared/workflow.js?v=20261223-sale"></script>
     <script src="./products.js?v=20261216-products"></script>
-    <script src="./app.js?v=20261126-compact-roster"></script>
+    <script src="../shared/vendor/JsBarcode.code128.min.js"></script>
+    <script src="../shared/printing.js?v=20261230-print-list"></script>
+    <script src="./workspace.js?v=20261230-desk"></script>
+    <script src="./app.js?v=20261230-desk"></script>
+    <script src="./sale.js?v=20261230-print-list"></script>
   </body>
 </html>

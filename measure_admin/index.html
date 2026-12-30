@@ -6,6 +6,7 @@
     <title>MC 量體管理後台</title>
     <link rel="stylesheet" href="./styles.css?v=20261031-qc-flow" />
     <link rel="stylesheet" href="./v2/theme.css?v=20261217-maintainers" />
+    <link rel="stylesheet" href="../shared/ticket.css" />
   </head>
   <body>
     <section class="login-view" id="login-view">
@@ -57,6 +58,7 @@
           <button class="nav-child" type="button" data-view="subaccounts" data-owner-only>子賬號管理</button>
           <button class="nav-child" type="button" data-view="roles" data-owner-only>角色權限管理</button>
           <button class="nav-child" type="button" data-view="departments" data-owner-only>部門管理</button>
+          <button class="nav-child" type="button" data-view="printers" data-owner-only>雲打印機</button>
         </nav>
         <button class="ghost" type="button" id="logout">退出登入</button>
       </aside>
@@ -242,6 +244,15 @@
           <div class="panel list-toolbar"><div><h3>角色權限管理</h3><p>按角色配置頁面與接口權限，子賬號綁定角色後即時生效。</p></div><button type="button" id="open-role-editor">新增角色</button></div>
           <div class="panel role-help"><strong>配置提示</strong><span>勾選頁面操作後，角色可使用對應功能；停用角色後，綁定該角色的子賬號將暫停登入。</span></div>
           <div class="panel table-wrap"><table id="role-table"></table></div>
+        </section>
+        <section class="view" id="view-printers">
+          <div class="panel list-toolbar"><div><h3>雲打印機管理</h3><p>本機模擬 · 師傅登入時可選擇已綁定、啟用且在線的設備。</p></div><button id="add-printer">新增打印機</button></div>
+          <div class="panel table-wrap"><table><thead><tr><th>設備名稱</th><th>設備編號</th><th>模擬狀態</th><th>操作</th></tr></thead><tbody id="printer-rows"></tbody></table></div>
+          <dialog id="printer-new"><form><h3>新增雲打印機</h3>
+            <label>設備名稱<input name="title" required maxlength="40" placeholder="例如：女裝區" /></label>
+            <label>設備編號<input name="serial" required maxlength="48" placeholder="打印機 SN" /></label>
+            <p role="alert"></p><div class="row-actions"><button class="secondary" type="button">取消</button><button>新增並綁定</button></div>
+          </form></dialog>
         </section>
         <section class="view" id="view-departments">
           <div class="panel list-toolbar"><div><h3>部門管理</h3><p>維護員工自主註冊時可選的部門。</p></div><button type="button" id="add-department">新增部門</button></div>
@@ -592,10 +603,13 @@
     <script src="../shared/workflow.js?v=20261217-sales"></script>
     <script src="../shared/order-garments.js"></script>
     <script src="./v2/model.js?v=20261217-maintainers"></script>
-    <script src="./app.js?v=20261217-maintainers"></script>
+    <script src="../shared/vendor/JsBarcode.code128.min.js"></script>
+    <script src="../shared/printing.js"></script>
+    <script src="./app.js?v=20261223-print"></script>
     <script src="./status-import.js?v=20261008-status-import"></script>
     <script src="./catalog.js?v=20261216-config"></script>
     <script src="./v2/vendor/qrcode.js"></script>
     <script src="./v2/admin.js?v=20261217-maintainers"></script>
+    <script src="./printers.js?v=20261230-quick"></script>
   </body>
 </html>

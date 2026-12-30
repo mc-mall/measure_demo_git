@@ -30,12 +30,14 @@ jobs:
 
       - name: Build static artifact
         run: |
-          mkdir -p _site/measure_admin _site/tailor _site/client _site/shared
+          mkdir -p _site/measure_admin _site/tailor _site/client _site/shared/vendor
           cp index.html _site/index.html
-          cp shared/workflow.js shared/order-garments.js _site/shared/
-          cp measure_admin/index.html measure_admin/app.js measure_admin/catalog.js measure_admin/status-import.js measure_admin/styles.css _site/measure_admin/
+          cp shared/workflow.js shared/order-garments.js shared/printing.js shared/ticket.css _site/shared/
+          cp shared/vendor/JsBarcode.code128.min.js shared/vendor/JsBarcode.LICENSE _site/shared/vendor/
+          cp measure_admin/index.html measure_admin/app.js measure_admin/catalog.js measure_admin/status-import.js measure_admin/styles.css measure_admin/printers.js _site/measure_admin/
           cp -r measure_admin/v2 _site/measure_admin/
           cp tailor/index.html tailor/app.js tailor/products.js tailor/styles.css _site/tailor/
+          cp tailor/workspace.js tailor/workspace.css tailor/sale.js tailor/sale.css _site/tailor/
           cp client/index.html client/app.js client/employee-orders.js client/styles.css _site/client/
           cp -r client/assets _site/client/assets
           touch _site/.nojekyll
